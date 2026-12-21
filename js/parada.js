@@ -20,6 +20,38 @@ let _parDescontarSaldo = false;     // sugestão de compra desconta o saldo atua
 let _parSelecionados = new Set();   // códigos marcados para solicitar
 let _parAbertos = new Set();        // códigos com a lista de equipamentos expandida
 
+// Lixeira local: toda exclusão guarda as linhas apagadas neste navegador para
+// poder desfazer (pilha das últimas exclusões). Não sincroniza — é só a rede de
+// segurança de quem apagou.
+const PAR_LIXEIRA_KEY = 'fertgrow_parada_lixeira';
+function parLixeira() { try { return JSON.parse(localStorage.getItem(PAR_LIXEIRA_KEY)) || []; } catch (e) { return []; } }
+function parGuardarLixeira(linhas, descricao, extra) {
+  if (!linhas.length) return;
+  const pilha = parLixeira();
+  pilha.push({ data: new Date().toLocaleString('pt-BR'), descricao, linhas: JSON.parse(JSON.stringify(linhas)), ...(extra || {}) });
+  while (pilha.length > 10) pilha.shift();
+  for (;;) {
+    try { localStorage.setItem(PAR_LIXEIRA_KEY, JSON.stringify(pilha)); return; }
+    catch (e) { if (pilha.length <= 1) return; pilha.shift(); }
+  }
+}
+function parRestaurarLixeira() {
+  const pilha = parLixeira();
+  const op = pilha.pop();
+  if (!op) return;
+  try { localStorage.setItem(PAR_LIXEIRA_KEY, JSON.stringify(pilha)); } catch (e) {}
+  const existentes = new Set(Store.all('paradaEscopo').map(l => l.id));
+  let n = 0;
+  op.linhas.forEach(l => { if (!existentes.has(l.id)) { Store.addSilent('paradaEscopo', l); n++; } });
+  if (op.paradaImport && !Store.config.paradaImport) Store.config = { ...Store.config, paradaImport: op.paradaImport };
+  else Store.persist();
+  App.toast(`${n} linha(s) restaurada(s).`, 'success');
+}
+function parBotaoDesfazer() {
+  const op = parLixeira().slice(-1)[0];
+  return op ? `<button class="btn btn-sm" id="btnParDesfazer" title="Excluído em ${escapeHtml(op.data)}: ${escapeHtml(op.descricao)}">${Icon('refresh', 14)} Desfazer exclusão (${op.linhas.length} linha${op.linhas.length > 1 ? 's' : ''})</button>` : '';
+}
+
 // Quantidade "A solicitar" ajustada à mão, por setor visível + código (fica
 // salva no banco até virar Solicitação de Compra). '*' = todos os setores.
 function parChaveAjuste(codigo) { return `${_parSetor || '*'}|${codigo}`; }
@@ -139,6 +171,7 @@ function renderPaneParada() {
         </p>
         <button class="btn btn-primary" id="btnParImportar">${Icon('upload', 15)} Importar escopo da parada</button>
         <button class="btn" id="btnParAdicionar">${Icon('plus', 15)} Adicionar material manualmente</button>
+        ${parBotaoDesfazer()}
       </div>`;
   }
 
@@ -162,7 +195,8 @@ function renderPaneParada() {
         <button class="btn btn-sm" id="btnParArvore" title="Ver o plano por equipamento da árvore de Ativos e vincular os nomes da planilha">${Icon('wrench', 14)} Plano pela árvore</button>
         <button class="btn btn-sm" id="btnParImportar">${Icon('upload', 14)} Reimportar escopo</button>
         <button class="btn btn-sm" id="btnParExportar">${Icon('download', 14)} Exportar Excel</button>
-        <button class="btn btn-sm btn-danger" id="btnParLimpar" title="Apaga o escopo importado">${Icon('trash', 14)}</button>
+        ${parBotaoDesfazer()}
+        <button class="btn btn-sm btn-danger" id="btnParExcluirSel" ${nSel ? '' : 'disabled'} title="Exclui do escopo os códigos marcados na tabela">${Icon('trash', 14)} Excluir selecionados${nSel ? ` (${nSel})` : ''}</button>
         <button class="btn btn-accent" id="btnParSolicitar" ${nSel ? '' : 'disabled'}>${Icon('mail', 15)} Solicitar Compra${nSel ? ` (${nSel})` : ''}</button>
       </div>
     </div>
@@ -287,6 +321,9 @@ function renderPaneParada() {
       </table>
     </div>
     ${d.linhasFiltradas.length > PAR_LIMITE_DETALHADO ? `<div class="text-muted" style="font-size:12px;margin-top:8px;">Mostrando ${PAR_LIMITE_DETALHADO} de ${d.linhasFiltradas.length} linhas — filtre por setor ou busque para ver o restante.</div>` : ''}`}
+    <div style="margin-top:22px;text-align:right;">
+      <button class="btn btn-sm" id="btnParLimpar" style="color:var(--danger);" title="Apaga TODAS as linhas do escopo, de todos os setores">${Icon('trash', 12)} Apagar o escopo inteiro…</button>
+    </div>
   `;
 }
 
@@ -301,18 +338,48 @@ function ligarEventosParada() {
     const l = Store.get('paradaEscopo', b.dataset.parDel);
     if (!l) return;
     App.confirmAction(`Excluir a linha ${escapeHtml(l.codigo)} — ${escapeHtml(l.equipamento || l.setor)}?`, () => {
+      parGuardarLixeira([l], `linha ${l.codigo}`);
       Store.remove('paradaEscopo', l.id);
       App.toast('Linha excluída.', 'success');
     });
   }));
   document.getElementById('btnParExportar')?.addEventListener('click', exportarParadaExcel);
+  document.getElementById('btnParDesfazer')?.addEventListener('click', parRestaurarLixeira);
+  document.getElementById('btnParExcluirSel')?.addEventListener('click', () => {
+    const d = parDados();
+    const codigos = [..._parSelecionados].filter(c => d.porCodigo.has(c));
+    const linhas = codigos.flatMap(c => d.porCodigo.get(c).linhas);
+    if (!linhas.length) return;
+    const onde = _parSetor ? `do setor <strong>${escapeHtml(_parSetor)}</strong>` : 'de <strong>todos os setores</strong>';
+    App.confirmAction(`Excluir <strong>${codigos.length} código(s)</strong> (${linhas.length} linha(s)) ${onde}?<br><span class="text-muted" style="font-size:12px;">Dá para desfazer pelo botão "Desfazer exclusão".</span>`, () => {
+      parGuardarLixeira(linhas, `${codigos.length} código(s) selecionado(s)`);
+      parSalvarAjuste(codigos, null);
+      Store.removerEmLote('paradaEscopo', linhas.map(l => l.id));
+      codigos.forEach(c => _parSelecionados.delete(c));
+      App.toast(`${linhas.length} linha(s) excluída(s).`, 'success');
+    });
+  });
   document.getElementById('btnParLimpar')?.addEventListener('click', () => {
-    App.confirmAction('Apagar todo o escopo da parada importado? As Solicitações de Compra já registradas não são afetadas.', () => {
+    const total = Store.all('paradaEscopo').length;
+    App.openModal({
+      title: 'Apagar o escopo inteiro',
+      body: `<p>Isso apaga <strong>todas as ${total} linhas</strong> do escopo, de <strong>todos os setores</strong>, para todos os usuários.</p>
+        <p class="text-muted" style="font-size:12.5px;">Para excluir só alguns materiais, marque-os na tabela e use <strong>Excluir selecionados</strong>.</p>
+        <div class="field"><label>Digite <strong>APAGAR</strong> para confirmar</label><input id="parConfApagar" autocomplete="off"></div>`,
+      footer: `<button class="btn" id="parApagarCancel">Cancelar</button><button class="btn btn-danger" id="parApagarOk" disabled>Apagar tudo</button>`,
+    });
+    const inp = document.getElementById('parConfApagar'), ok = document.getElementById('parApagarOk');
+    inp.focus();
+    inp.addEventListener('input', () => { ok.disabled = inp.value.trim().toUpperCase() !== 'APAGAR'; });
+    document.getElementById('parApagarCancel').onclick = App.closeModal;
+    ok.onclick = () => {
+      parGuardarLixeira(Store.all('paradaEscopo'), 'escopo inteiro', { paradaImport: Store.config.paradaImport || null });
       Store.config = { ...Store.config, paradaImport: null };
       Store.removerEmLote('paradaEscopo', Store.all('paradaEscopo').map(l => l.id));
       _parSelecionados.clear();
-      App.toast('Escopo da parada apagado.', 'success');
-    });
+      App.closeModal();
+      App.toast('Escopo da parada apagado — use "Desfazer exclusão" se foi engano.', 'success');
+    };
   });
   document.querySelectorAll('[data-par-setor]').forEach(b => b.addEventListener('click', () => { _parSetor = b.dataset.parSetor; _parSelecionados.clear(); rerender(); }));
   document.querySelectorAll('[data-par-modo]').forEach(b => b.addEventListener('click', () => { _parModo = b.dataset.parModo; rerender(); }));
@@ -333,6 +400,8 @@ function ligarEventosParada() {
     const n = _parSelecionados.size;
     btn.disabled = !n;
     btn.innerHTML = `${Icon('mail', 15)} Solicitar Compra${n ? ` (${n})` : ''}`;
+    const del = document.getElementById('btnParExcluirSel');
+    if (del) { del.disabled = !n; del.innerHTML = `${Icon('trash', 14)} Excluir selecionados${n ? ` (${n})` : ''}`; }
   };
   document.querySelectorAll('.par-check').forEach(cb => cb.addEventListener('change', e => {
     const c = e.target.dataset.parCodigo;
@@ -857,6 +926,8 @@ function abrirPlanoParadaAtivo(ativoId, opts = {}) {
       const id = b.dataset.ppDel;
       if (confirmandoDel !== id) { confirmandoDel = id; desenhar(); return; }
       confirmandoDel = '';
+      const lDel = Store.get('paradaEscopo', id);
+      if (lDel) parGuardarLixeira([lDel], `linha ${lDel.codigo}`);
       Store.remove('paradaEscopo', id);
       App.toast('Material removido.', 'success');
       desenhar();
