@@ -17,6 +17,17 @@ let _parBusca = '';
 let _parBuscaTimer = null;
 let _parDescontarSaldo = false;     // sugestão de compra desconta o saldo atual do Estoque
 let _parSelecionados = new Set();   // códigos marcados para solicitar
+let _parAbertos = new Set();        // códigos com a lista de equipamentos expandida
+
+// Quantidade "A solicitar" ajustada à mão, por setor visível + código (fica
+// salva no banco até virar Solicitação de Compra). '*' = todos os setores.
+function parChaveAjuste(codigo) { return `${_parSetor || '*'}|${codigo}`; }
+function parAjustes() { return Store.config.paradaAjustes || {}; }
+function parSalvarAjuste(codigos, valor) {
+  const aj = { ...parAjustes() };
+  codigos.forEach(c => { if (valor === null) delete aj[parChaveAjuste(c)]; else aj[parChaveAjuste(c)] = valor; });
+  Store.config = { ...Store.config, paradaAjustes: aj };
+}
 
 const PAR_STATUS_BADGE = { 'Sem SC': 'danger', 'Parcial': 'warning', 'Solicitado': 'info', 'Com SC': 'success' };
 const PAR_LIMITE_DETALHADO = 400;
@@ -74,9 +85,12 @@ function parDados() {
   porCodigo.forEach(g => {
     g.saldo = saldo.get(g.codigo) || 0;
     const base = _parDescontarSaldo ? Math.max(0, g.pendente - g.saldo) : g.pendente;
-    g.sugestao = base > 0 ? parArred(base, g.unidade) : 0;
+    g.sugestaoCalc = base > 0 ? parArred(base, g.unidade) : 0;
+    const aj = parAjustes()[parChaveAjuste(g.codigo)];
+    g.ajustado = aj !== undefined && aj !== null;
+    g.sugestao = g.ajustado ? Number(aj) : g.sugestaoCalc;
     g.valorTotal = g.total * (g.valorUnit || 0);
-    g.valorPendente = g.pendente * (g.valorUnit || 0);
+    g.valorPendente = g.sugestao * (g.valorUnit || 0);
     g.status = g.pendente === 0 ? (g.solicitado > 0 ? 'Solicitado' : 'Com SC')
       : (g.pendente < g.total - 1e-9 ? 'Parcial' : 'Sem SC');
   });
@@ -92,7 +106,7 @@ function parDados() {
     grupos = grupos.filter(g => g.status === _parStatus);
     linhasFiltradas = linhasFiltradas.filter(l => _parStatus === 'Parcial' ? porCodigo.get(l.codigo)?.status === 'Parcial' : l._status === _parStatus);
   }
-  grupos.sort((a, b) => (b.status === 'Sem SC') - (a.status === 'Sem SC') || b.valorPendente - a.valorPendente || a.codigo.localeCompare(b.codigo));
+  grupos.sort((a, b) => (b.status === 'Sem SC') - (a.status === 'Sem SC') || (b.pendente * (b.valorUnit || 0)) - (a.pendente * (a.valorUnit || 0)) || a.codigo.localeCompare(b.codigo));
 
   const todosGrupos = [...porCodigo.values()];
   const kpi = {
@@ -199,23 +213,45 @@ function renderPaneParada() {
         <tbody>
           ${d.grupos.map(g => {
             const podeSel = g.sugestao > 0;
+            const aberto = _parAbertos.has(g.codigo);
+            const nCols = setorCols.length + 11;
             const sel = _parSelecionados.has(g.codigo);
             return `
             <tr class="${sel ? 'row-selected' : ''}">
               <td>${podeSel ? `<input type="checkbox" class="par-check" data-par-codigo="${escapeHtml(g.codigo)}" ${sel ? 'checked' : ''}>` : ''}</td>
               <td class="cell-tag">${escapeHtml(g.codigo)}</td>
               <td><strong>${escapeHtml(g.descricao)}</strong>
-                <div class="text-muted" style="font-size:11px;" title="${escapeHtml([...g.equipamentos].join(' · '))}">${g.equipamentos.size} equipamento(s) · ${g.linhas.length} linha(s)</div></td>
+                <button type="button" class="btn btn-sm" data-par-abrir="${escapeHtml(g.codigo)}" style="margin-top:4px;padding:2px 8px;font-size:11px;" title="Ver para quais equipamentos vai este material">
+                  ${aberto ? '▾' : '▸'} ${g.equipamentos.size} equipamento(s) · ${g.linhas.length} linha(s)</button></td>
               <td>${escapeHtml(g.unidade)}</td>
               ${setorCols.map(s => `<td style="text-align:right;">${g.porSetor[s] ? parFmtQtd(g.porSetor[s]) : '<span class="text-muted">—</span>'}</td>`).join('')}
               <td style="text-align:right;"><strong>${parFmtQtd(g.total)}</strong></td>
               <td style="text-align:right;">${g.saldo > 0 ? `<span class="badge badge-success">${parFmtQtd(g.saldo)}</span>` : '<span class="text-muted">0</span>'}</td>
-              <td style="text-align:right;">${g.sugestao > 0 ? `<strong style="color:var(--danger);">${parFmtQtd(g.sugestao)}</strong>` : '<span class="text-muted">—</span>'}</td>
+              <td style="text-align:right;white-space:nowrap;">
+                <input type="number" min="0" step="any" class="par-qtd-input" data-par-qtd="${escapeHtml(g.codigo)}" value="${g.sugestao || ''}" placeholder="0"
+                  title="Quantidade a pedir — pode alterar. Calculado: ${parFmtQtd(g.sugestaoCalc)}"
+                  style="width:84px;text-align:right;background:var(--surface-2);border:1px solid ${g.ajustado ? 'var(--warning)' : 'var(--border)'};border-radius:6px;padding:5px 7px;color:${g.sugestao > 0 ? 'var(--danger)' : 'var(--text)'};font-weight:700;font-size:13px;">
+                ${g.ajustado ? `<div style="font-size:10.5px;margin-top:2px;"><span class="text-muted">calc. ${parFmtQtd(g.sugestaoCalc)}</span> <a href="#" data-par-reset="${escapeHtml(g.codigo)}" title="Voltar para a quantidade calculada">↺</a></div>` : ''}
+              </td>
               <td style="text-align:right;">${g.valorUnit ? App.fmtMoney(g.valorUnit) : '—'}</td>
               <td style="text-align:right;">${g.valorPendente ? App.fmtMoney(g.valorPendente) : '—'}</td>
               <td class="cell-tag" style="white-space:nowrap;">${[...g.scs].map(escapeHtml).join(', ') || '—'}</td>
               <td><span class="badge badge-${PAR_STATUS_BADGE[g.status]}">${g.status}</span></td>
-            </tr>`;
+            </tr>
+            ${aberto ? `<tr><td></td><td colspan="${nCols - 1}" style="background:var(--surface-2);padding:10px 14px;">
+              <table style="width:100%;font-size:12.5px;">
+                <thead><tr><th>Setor</th><th>Equipamento</th><th>Item</th><th>Atividade / Tarefa</th><th style="text-align:right;">Qtde</th><th>SC</th><th>Status</th></tr></thead>
+                <tbody>${[...g.linhas].sort((a, b) => a.setor.localeCompare(b.setor) || String(a.item).localeCompare(String(b.item), 'pt-BR', { numeric: true })).map(l => `
+                  <tr>
+                    <td class="cell-tag">${escapeHtml(l.setor)}</td>
+                    <td><strong>${escapeHtml(l.equipamento || '—')}</strong></td>
+                    <td>${escapeHtml(l.item || '')}</td>
+                    <td>${escapeHtml(l.atividade || '')}${l.tarefa && l.tarefa !== l.atividade ? `<div class="text-muted" style="font-size:11px;">${escapeHtml(l.tarefa)}</div>` : ''}</td>
+                    <td style="text-align:right;">${parFmtQtd(l.qtde)} ${escapeHtml(l.unidade)}</td>
+                    <td class="cell-tag">${escapeHtml(l._sc || '—')}</td>
+                    <td><span class="badge badge-${PAR_STATUS_BADGE[l._status]}">${l._status}</span></td>
+                  </tr>`).join('')}</tbody>
+              </table></td></tr>` : ''}`;
           }).join('') || `<tr><td colspan="${setorCols.length + 11}"><div class="empty">${Icon('search', 26)}<span>Nenhum material corresponde aos filtros.</span></div></td></tr>`}
         </tbody>
       </table>
@@ -301,6 +337,22 @@ function ligarEventosParada() {
     Store.update('paradaEscopo', e.target.dataset.parLinha, { sc: e.target.value.trim() });
     App.toast('Nº da SC salvo na linha.', 'success');
   }));
+  document.querySelectorAll('[data-par-abrir]').forEach(b => b.addEventListener('click', () => {
+    const c = b.dataset.parAbrir;
+    if (_parAbertos.has(c)) _parAbertos.delete(c); else _parAbertos.add(c);
+    rerender();
+  }));
+  document.querySelectorAll('.par-qtd-input').forEach(inp => inp.addEventListener('change', e => {
+    const c = e.target.dataset.parQtd;
+    const v = e.target.value.trim() === '' ? 0 : Number(e.target.value.replace(',', '.'));
+    if (!(v >= 0)) { App.toast('Quantidade inválida.', 'danger'); return; }
+    if (v > 0) _parSelecionados.add(c); else _parSelecionados.delete(c);
+    parSalvarAjuste([c], v); // o setter do config persiste e redesenha
+  }));
+  document.querySelectorAll('[data-par-reset]').forEach(a => a.addEventListener('click', e => {
+    e.preventDefault();
+    parSalvarAjuste([a.dataset.parReset], null);
+  }));
   document.getElementById('btnParSolicitar')?.addEventListener('click', solicitarCompraParada);
 }
 
@@ -321,7 +373,9 @@ function solicitarCompraParada() {
       Store.all('paradaEscopo').forEach(l => {
         if (set.has(l.codigo) && (!_parSetor || l.setor === _parSetor) && parStatusLinha(l, scMap) === 'Sem SC') l.solicitacaoId = sc.id;
       });
-      Store.persist();
+      const aj = { ...parAjustes() };
+      codigos.forEach(c => delete aj[parChaveAjuste(c)]); // ajuste manual já virou solicitação
+      Store.config = { ...Store.config, paradaAjustes: aj }; // persiste
     },
   });
 }
