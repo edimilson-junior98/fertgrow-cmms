@@ -6,7 +6,8 @@
    Cada linha do escopo vira um registro em db.paradaEscopo; a visão
    "Consolidado" soma por código (com a quebra por setor), cruza com o saldo do
    Estoque e permite gerar a Solicitação de Compra (mesmo modal/e-mail da aba
-   Itens) só com o que ainda está pendente. Quem já tem nº de SC na planilha,
+   Itens) só com o que ainda está pendente. O nº de SC que vem na planilha é IGNORADO (decisão do usuário, 2026-12-21):
+   só conta o que foi solicitado por esta aba,
    ou foi solicitado por aqui, não entra de novo na sugestão.
    ========================================================================== */
 
@@ -36,7 +37,6 @@ const PAR_LIMITE_DETALHADO = 400;
 // SC "efetiva" de uma linha: a que veio na planilha ou, se foi solicitada
 // pelo CMMS, o nº informado depois na aba Solicitações de Compra.
 function parSCdaLinha(l, scMap) {
-  if (l.sc) return String(l.sc);
   if (l.solicitacaoId) { const s = scMap.get(l.solicitacaoId); if (s?.numeroSC) return String(s.numeroSC); }
   return '';
 }
@@ -275,8 +275,7 @@ function renderPaneParada() {
               <td class="cell-tag">${escapeHtml(l.codigo)}</td>
               <td><strong>${escapeHtml(l.descricao)}</strong></td>
               <td style="text-align:right;">${l.valorUnit ? App.fmtMoney(l.qtde * l.valorUnit) : '—'}</td>
-              <td><input class="par-sc-input" data-par-linha="${l.id}" value="${escapeHtml(l._sc)}" placeholder="Nº SC" ${!l.sc && l._sc ? 'disabled title="Nº vindo da Solicitação de Compra registrada no CMMS"' : ''}
-                style="width:84px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:5px 7px;color:var(--text);font-size:12px;"></td>
+              <td class="cell-tag">${escapeHtml(l._sc || '—')}</td>
               <td><span class="badge badge-${PAR_STATUS_BADGE[l._status]}">${l._status}</span></td>
             </tr>`).join('') || `<tr><td colspan="11"><div class="empty">${Icon('search', 26)}<span>Nenhuma linha corresponde aos filtros.</span></div></td></tr>`}
         </tbody>
@@ -333,10 +332,6 @@ function ligarEventosParada() {
     });
     atualizarBotao();
   });
-  document.querySelectorAll('.par-sc-input').forEach(inp => inp.addEventListener('change', e => {
-    Store.update('paradaEscopo', e.target.dataset.parLinha, { sc: e.target.value.trim() });
-    App.toast('Nº da SC salvo na linha.', 'success');
-  }));
   document.querySelectorAll('[data-par-abrir]').forEach(b => b.addEventListener('click', () => {
     const c = b.dataset.parAbrir;
     if (_parAbertos.has(c)) _parAbertos.delete(c); else _parAbertos.add(c);
@@ -384,7 +379,7 @@ function solicitarCompraParada() {
 function abrirImportParada() {
   const body = document.createElement('div');
   body.innerHTML = `
-    <p class="text-muted" style="font-size:12.5px;margin:0 0 14px;">Selecione a planilha da parada. São lidas todas as abas cujo nome começa com <strong>ESCOPO</strong> — o que vem depois vira o setor (ex: "ESCOPO P01" → P01). Colunas usadas: EQUIPAMENTO, ITEM, ATIVIDADE PRINCIPAL, TAREFA, QTDE SOLICITADA (ou QTDE DESEJADA), UN, CÓDIGO, MATERIAIS UTILIZADOS, VALOR UNIT., S.C. e P.C.</p>
+    <p class="text-muted" style="font-size:12.5px;margin:0 0 14px;">Selecione a planilha da parada. São lidas todas as abas cujo nome começa com <strong>ESCOPO</strong> — o que vem depois vira o setor (ex: "ESCOPO P01" → P01). Colunas usadas: EQUIPAMENTO, ITEM, ATIVIDADE PRINCIPAL, TAREFA, QTDE SOLICITADA (ou QTDE DESEJADA), UN, CÓDIGO, MATERIAIS UTILIZADOS e VALOR UNIT. O nº de SC da planilha não é importado — tudo começa como "Sem SC" e só muda quando for solicitado por esta aba.</p>
     <div class="form-grid">
       <div class="field field-span-2"><label>Nome da parada</label><input id="parNome" value="${escapeHtml(Store.config.paradaImport?.nome || `Parada Técnica ${new Date().getFullYear() + (new Date().getMonth() >= 9 ? 1 : 0)}`)}"></div>
       <div class="field field-span-2"><label>Planilha (.xlsx)</label><input type="file" id="parArquivo" accept=".xlsx,.xlsm,.xls"></div>
@@ -480,7 +475,6 @@ function lerEscopoParada(wb) {
         codigo, descricao, unidade: (String(v(r, c.un)).trim() || 'UND').toUpperCase(),
         qtdeDesejada: num(v(r, c.qDes)), qtde,
         valorUnit: num(v(r, c.vUnit)),
-        sc: String(v(r, c.sc)).trim(), pc: String(v(r, c.pc)).trim(),
       });
       n++;
     });
