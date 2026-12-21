@@ -858,6 +858,20 @@ function exportarParadaExcel(o) {
   return true;
 }
 
+// Logo embutida no HTML do relatório (data URL), a partir da logo já carregada
+// no menu lateral — assim aparece na janela nova e no PDF sem depender de caminho.
+function parLogoDataUrl() {
+  const abs = new URL('assets/logo-icon.png', location.href).href;
+  try {
+    const img = document.querySelector('.brand-mark img');
+    if (!img || !img.complete || !img.naturalWidth) return abs;
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    c.getContext('2d').drawImage(img, 0, 0);
+    return c.toDataURL('image/png');
+  } catch (e) { return abs; }
+}
+
 function imprimirRelatorioParada(o) {
   const r = parDadosRelatorio(o);
   if (!r.linhas.length) { App.toast('Nenhum material com esses filtros.', 'danger'); return false; }
@@ -888,11 +902,15 @@ function imprimirRelatorioParada(o) {
     secoes += '</section>';
   });
 
+  const logo = parLogoDataUrl();
   const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório da Parada — ${esc(cfg.nome || 'Parada de Manutenção')}</title>
 <style>
   body{font-family:Segoe UI,Arial,sans-serif;color:#1d2939;margin:24px;font-size:11.5px}
-  h1{font-size:19px;margin:0 0 2px} .sub{color:#667085;margin-bottom:14px}
-  h2{font-size:15px;margin:22px 0 8px;padding:6px 10px;background:#eef4e4;border-left:4px solid #6a9a1f}
+  .cab{display:flex;align-items:center;gap:14px;padding-bottom:10px;margin-bottom:14px;border-bottom:3px solid #0b5a2c}
+  .cab img{width:54px;height:54px;object-fit:contain} .marca{line-height:1.15} .marca b{font-size:20px;color:#0b5a2c;letter-spacing:.3px} .marca span{display:block;font-size:10.5px;color:#667085;text-transform:uppercase;letter-spacing:.8px}
+  .cab .tit{margin-left:auto;text-align:right}
+  h1{font-size:17px;margin:0 0 2px} .sub{color:#667085}
+  h2{font-size:15px;margin:22px 0 8px;padding:6px 10px;background:#e8f1ea;border-left:4px solid #0b5a2c;color:#0b5a2c}
   h2 small,h3 small{font-weight:normal;color:#667085;font-size:11px;margin-left:6px}
   h3{font-size:12.5px;margin:14px 0 5px} .tag{font-family:Consolas,monospace;font-size:10.5px;background:#f2f4f7;padding:1px 5px;border-radius:4px}
   table{width:100%;border-collapse:collapse;margin-bottom:6px} th,td{border:1px solid #d0d5dd;padding:3px 6px;text-align:left;vertical-align:top}
@@ -901,9 +919,13 @@ function imprimirRelatorioParada(o) {
   .noprint{position:fixed;top:12px;right:12px} .noprint button{padding:8px 14px;font-size:13px;cursor:pointer}
   @media print{.noprint{display:none} body{margin:0} section.planta{break-before:page} section.planta:first-of-type{break-before:auto} @page{size:A4 landscape;margin:12mm}}
 </style></head><body>
-<div class="noprint"><button onclick="print()">Imprimir / Salvar PDF</button></div>
-<h1>${esc(cfg.nome || 'Parada de Manutenção')} — Materiais</h1>
-<div class="sub">${esc(parDescricaoFiltros(o))} · gerado em ${new Date().toLocaleString('pt-BR')}</div>
+<div class="noprint" style="top:auto;bottom:12px;"><button onclick="print()">Imprimir / Salvar PDF</button></div>
+<div class="cab">
+  <img src="${logo}" alt="FertGrow">
+  <div class="marca"><b>FertGrow</b><span>Manutenção · PCM</span></div>
+  <div class="tit"><h1>${esc(cfg.nome || 'Parada de Manutenção')} — Materiais</h1>
+    <div class="sub">${esc(parDescricaoFiltros(o))} · gerado em ${new Date().toLocaleString('pt-BR')}</div></div>
+</div>
 <table>${cabResumo}${[...r.porSetor].map(([s, x]) => resumoLinha(esc(s), x)).join('')}${r.porSetor.size > 1 ? resumoLinha('TOTAL', r.total, ' class="total"') : ''}</table>
 ${secoes}
 </body></html>`;
