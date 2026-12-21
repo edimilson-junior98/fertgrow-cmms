@@ -159,6 +159,7 @@ function renderPaneParada() {
       </div>
       <div class="flex" style="gap:8px;flex-wrap:wrap;">
         <button class="btn btn-sm btn-primary" id="btnParAdicionar">${Icon('plus', 14)} Adicionar material</button>
+        <button class="btn btn-sm" id="btnParArvore" title="Ver o plano por equipamento da árvore de Ativos e vincular os nomes da planilha">${Icon('wrench', 14)} Plano pela árvore</button>
         <button class="btn btn-sm" id="btnParImportar">${Icon('upload', 14)} Reimportar escopo</button>
         <button class="btn btn-sm" id="btnParExportar">${Icon('download', 14)} Exportar Excel</button>
         <button class="btn btn-sm btn-danger" id="btnParLimpar" title="Apaga o escopo importado">${Icon('trash', 14)}</button>
@@ -294,6 +295,7 @@ function ligarEventosParada() {
   const rerender = () => App.navigate('estoque', true);
   document.getElementById('btnParImportar')?.addEventListener('click', abrirImportParada);
   document.getElementById('btnParAdicionar')?.addEventListener('click', () => abrirFormMaterialParada());
+  document.getElementById('btnParArvore')?.addEventListener('click', () => abrirPlanoParadaPasta(null));
   document.querySelectorAll('[data-par-edit]').forEach(b => b.addEventListener('click', () => abrirFormMaterialParada(b.dataset.parEdit)));
   document.querySelectorAll('[data-par-del]').forEach(b => b.addEventListener('click', () => {
     const l = Store.get('paradaEscopo', b.dataset.parDel);
@@ -679,4 +681,303 @@ function exportarParadaExcel() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(consolidado), 'Consolidado');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detalhado), 'Detalhado');
   XLSX.writeFile(wb, `parada-materiais-${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+/* ==========================================================================
+   Plano da Parada pela árvore de Ativos
+   Cada linha do escopo é ligada a um ativo por: (1) ativoId gravado na linha
+   (lançada pela árvore/form manual); (2) vínculo salvo em
+   config.paradaVinculos ("setor|EQUIPAMENTO" da planilha → ativoId); ou
+   (3) nome idêntico ao de um ativo da pasta do mesmo setor.
+   ========================================================================== */
+const PAR_STOP = new Set(['DE', 'DA', 'DO', 'DAS', 'DOS', 'E', 'A', 'O', 'C/', 'P/']);
+function parNorm(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim(); }
+function parPastaNomeDoAtivo(a) { return (Store.caminhoPasta(a.pastaId) || '').split(' / ').pop(); }
+function parSetorDoAtivo(a) { return parSetorDaPasta(parPastaNomeDoAtivo(a)); }
+function parChaveEquip(setor, equip) { return `${setor}|${parNorm(equip)}`; }
+function parVinculos() { return Store.config.paradaVinculos || {}; }
+
+function parIndiceAtivos() {
+  const porNome = new Map(), dup = new Set();
+  Store.all('ativos').forEach(a => {
+    const k = parChaveEquip(parSetorDoAtivo(a), a.nome);
+    if (porNome.has(k)) dup.add(k); else porNome.set(k, a.id);
+  });
+  dup.forEach(k => porNome.delete(k));
+  return porNome;
+}
+function parAtivoIdDaLinha(l, idx, vinc) {
+  if (l.ativoId) return l.ativoId;
+  const k = parChaveEquip(l.setor, l.equipamento);
+  return vinc[k] || idx.get(k) || '';
+}
+function parLinhasPorAtivo() {
+  const idx = parIndiceAtivos(), vinc = parVinculos();
+  const m = new Map(), soltas = [];
+  Store.all('paradaEscopo').forEach(l => {
+    const id = parAtivoIdDaLinha(l, idx, vinc);
+    if (id && Store.get('ativos', id)) { if (!m.has(id)) m.set(id, []); m.get(id).push(l); }
+    else soltas.push(l);
+  });
+  return { porAtivo: m, soltas };
+}
+// Para os badges da árvore — conta só, sem montar nada pesado por ativo.
+function parContagemPorAtivo() {
+  const { porAtivo } = parLinhasPorAtivo();
+  const r = new Map();
+  porAtivo.forEach((ls, id) => r.set(id, { n: ls.length, valor: ls.reduce((s, l) => s + l.qtde * (l.valorUnit || 0), 0) }));
+  return r;
+}
+
+// Sugestão de ativo para um nome da planilha que não bateu exatamente.
+function parTokens(s) { return parNorm(s).split(/[\s\-\/]+/).filter(t => t && !PAR_STOP.has(t)).map(t => t.length > 4 ? t.replace(/S$/, '') : t); }
+function parSugerirAtivo(nomeEscopo, candidatos) {
+  const te = parTokens(nomeEscopo);
+  const numsE = te.filter(t => /^\d+$/.test(t)).map(Number);
+  let melhor = null, melhorScore = 0;
+  candidatos.forEach(a => {
+    const ta = parTokens(a.nome);
+    const numsA = ta.filter(t => /^\d+$/.test(t)).map(Number);
+    if (numsE.length && numsA.length && !numsE.every(n => numsA.includes(n))) return;
+    const sigla = ta.filter(t => !/^\d+$/.test(t)).map(t => t[0]).join('');
+    let score;
+    if (te.length === 1 && te[0] === sigla) score = 1; // CCM ↔ CENTRO DE CONTROLE DE MOTORES
+    else {
+      const bate = (t, u) => t === u || (t.length >= 4 && u.length >= 4 && t.slice(0, 4) === u.slice(0, 4)); // DOSADORES ≈ DOSAGEM
+      const comuns = te.filter(t => !/^\d+$/.test(t) && ta.some(u => bate(t, u))).length;
+      const palavras = te.filter(t => !/^\d+$/.test(t)).length || 1;
+      score = comuns / palavras;
+      if (numsE.length && !numsA.length) score *= 0.8;
+    }
+    if (score > melhorScore) { melhorScore = score; melhor = a; }
+  });
+  return melhorScore >= 0.6 ? melhor : null;
+}
+
+function parStatusSimples(l) {
+  const scMap = new Map(Store.all('solicitacoesCompra').map(s => [s.id, s]));
+  return { st: parStatusLinha(l, scMap), sc: parSCdaLinha(l, scMap) };
+}
+
+// ------------------------------------------------- Modal: materiais de 1 ativo
+function abrirPlanoParadaAtivo(ativoId, opts = {}) {
+  const a = Store.get('ativos', ativoId);
+  if (!a) return;
+  const setor = parSetorDoAtivo(a);
+  const catalogo = new Map();
+  Store.all('estoque').forEach(e => { if (e.codigo && !catalogo.has(e.codigo)) catalogo.set(e.codigo, { descricao: e.descricao, unidade: (e.unidade || 'UND').toUpperCase(), valorUnit: e.custoUnitario || 0 }); });
+  Store.all('paradaEscopo').forEach(l => catalogo.set(l.codigo, { descricao: l.descricao, unidade: l.unidade, valorUnit: l.valorUnit || catalogo.get(l.codigo)?.valorUnit || 0 }));
+  const inp = 'background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:7px 9px;color:var(--text);font-size:13px;box-sizing:border-box;width:100%;';
+  let confirmandoDel = '';
+
+  const body = document.createElement('div');
+  const footer = document.createElement('div');
+  footer.style.cssText = 'display:flex;gap:8px;justify-content:space-between;width:100%;flex-wrap:wrap;';
+  footer.innerHTML = `
+    <div>${opts.voltar ? `<button class="btn" id="ppVoltar">${Icon('arrow-left', 14)} Voltar para a pasta</button>` : ''}</div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn" id="ppIrAba">${Icon('layers', 14)} Abrir aba Parada</button>
+      <button class="btn btn-primary" id="ppFechar">Fechar</button>
+    </div>`;
+  App.openModal({ title: `Materiais da Parada — ${String(a.nome).trim()}`, body, footer, size: 'lg' });
+
+  function desenhar() {
+    const linhas = parLinhasPorAtivo().porAtivo.get(a.id) || [];
+    const total = linhas.reduce((s, l) => s + l.qtde * (l.valorUnit || 0), 0);
+    body.innerHTML = `
+      <div class="cell-tag" style="margin-bottom:4px;">${escapeHtml(Store.caminhoPasta(a.pastaId) || '')}</div>
+      <div class="text-muted" style="font-size:12.5px;margin-bottom:14px;">
+        <span class="cell-tag">${escapeHtml(String(a.tag || '').trim())}</span> · setor <strong>${escapeHtml(setor)}</strong> ·
+        <strong>${linhas.length}</strong> material(is) · ${App.fmtMoney(total)}
+      </div>
+      <datalist id="ppCodigos">${[...catalogo.entries()].slice(0, 5000).map(([c, x]) => `<option value="${escapeHtml(c)}">${escapeHtml(x.descricao || '')}</option>`).join('')}</datalist>
+      <div class="card" style="padding:12px;margin-bottom:14px;">
+        <div style="font-weight:600;font-size:12.5px;margin-bottom:8px;">${Icon('plus', 13)} Adicionar material para este equipamento</div>
+        <div style="display:grid;grid-template-columns:130px 1fr 90px 70px;gap:8px;margin-bottom:8px;">
+          <input id="ppCod" list="ppCodigos" placeholder="Código" style="${inp}">
+          <input id="ppDesc" placeholder="Material" style="${inp}">
+          <input id="ppQtd" type="number" min="0" step="any" placeholder="Qtde" style="${inp}">
+          <input id="ppUn" value="UND" placeholder="UN" style="${inp}">
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;">
+          <input id="ppAtiv" placeholder="Atividade principal (opcional)" value="${escapeHtml(desenhar._ativ || '')}" style="${inp}">
+          <input id="ppTarefa" placeholder="Tarefa (opcional)" style="${inp}">
+          <button class="btn btn-primary" id="ppAdd">${Icon('plus', 14)} Adicionar</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Código</th><th>Material</th><th style="text-align:right;">Qtde</th><th>UN</th><th>Atividade / Tarefa</th><th style="text-align:right;">Valor</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            ${linhas.map(l => { const s = parStatusSimples(l); return `
+              <tr>
+                <td class="cell-tag">${escapeHtml(l.codigo)}</td>
+                <td><strong>${escapeHtml(l.descricao)}</strong>${l.setor !== setor ? `<div class="text-muted" style="font-size:11px;">setor ${escapeHtml(l.setor)}</div>` : ''}</td>
+                <td style="text-align:right;"><input type="number" min="0" step="any" data-pp-qtd="${l.id}" value="${l.qtde}" style="${inp}width:80px;text-align:right;padding:5px 7px;"></td>
+                <td>${escapeHtml(l.unidade)}</td>
+                <td>${escapeHtml(l.atividade || '')}${l.tarefa ? `<div class="text-muted" style="font-size:11px;">${escapeHtml(l.tarefa)}</div>` : ''}</td>
+                <td style="text-align:right;">${l.valorUnit ? App.fmtMoney(l.qtde * l.valorUnit) : '—'}</td>
+                <td><span class="badge badge-${PAR_STATUS_BADGE[s.st]}">${s.st}</span>${s.sc ? `<div class="cell-tag" style="font-size:11px;">SC ${escapeHtml(s.sc)}</div>` : ''}</td>
+                <td><button class="btn btn-sm btn-danger" data-pp-del="${l.id}" title="Remover">${confirmandoDel === l.id ? 'Confirmar?' : Icon('trash', 12)}</button></td>
+              </tr>`; }).join('') || `<tr><td colspan="8"><div class="empty">${Icon('package', 26)}<span>Nenhum material planejado para este equipamento ainda.</span></div></td></tr>`}
+          </tbody>
+        </table>
+      </div>`;
+    renderIcons(body);
+    const $ = i => body.querySelector('#' + i);
+    $('ppCod').addEventListener('change', () => {
+      const c = $('ppCod').value.trim().toUpperCase(); $('ppCod').value = c;
+      const x = catalogo.get(c);
+      if (x) { $('ppDesc').value = x.descricao || ''; $('ppUn').value = x.unidade || 'UND'; $('ppQtd').focus(); }
+    });
+    const adicionar = () => {
+      const codigo = $('ppCod').value.trim().toUpperCase();
+      const descricao = $('ppDesc').value.trim().toUpperCase();
+      const qtde = Number(String($('ppQtd').value).replace(',', '.')) || 0;
+      if (!codigo || !descricao || !(qtde > 0)) { App.toast('Informe código, material e quantidade.', 'danger'); return; }
+      desenhar._ativ = $('ppAtiv').value.trim();
+      Store.add('paradaEscopo', {
+        setor, equipamento: parNorm(a.nome), item: '', atividade: desenhar._ativ, tarefa: $('ppTarefa').value.trim(),
+        codigo, descricao, unidade: ($('ppUn').value.trim() || 'UND').toUpperCase(), qtdeDesejada: qtde, qtde,
+        valorUnit: catalogo.get(codigo)?.valorUnit || 0, ativoId: a.id, ativoTag: String(a.tag || '').trim(), manual: true,
+      });
+      App.toast(`${codigo} adicionado.`, 'success');
+      desenhar();
+      body.querySelector('#ppCod').focus();
+    };
+    $('ppAdd').addEventListener('click', adicionar);
+    ['ppQtd', 'ppTarefa'].forEach(i => $(i).addEventListener('keydown', e => { if (e.key === 'Enter') adicionar(); }));
+    body.querySelectorAll('[data-pp-qtd]').forEach(el => el.addEventListener('change', () => {
+      const v = Number(String(el.value).replace(',', '.'));
+      if (!(v > 0)) { App.toast('Quantidade inválida — para tirar o material use a lixeira.', 'danger'); el.value = Store.get('paradaEscopo', el.dataset.ppQtd)?.qtde; return; }
+      Store.update('paradaEscopo', el.dataset.ppQtd, { qtde: v });
+      desenhar();
+    }));
+    body.querySelectorAll('[data-pp-del]').forEach(b => b.addEventListener('click', () => {
+      const id = b.dataset.ppDel;
+      if (confirmandoDel !== id) { confirmandoDel = id; desenhar(); return; }
+      confirmandoDel = '';
+      Store.remove('paradaEscopo', id);
+      App.toast('Material removido.', 'success');
+      desenhar();
+    }));
+  }
+  desenhar();
+  document.getElementById('ppFechar').onclick = App.closeModal;
+  document.getElementById('ppVoltar')?.addEventListener('click', () => abrirPlanoParadaPasta(opts.voltar === 'raiz' ? null : opts.voltar));
+  document.getElementById('ppIrAba').onclick = () => {
+    App.closeModal();
+    _estAba = 'parada'; _parSetor = ''; _parModo = 'detalhado'; _parBusca = parNorm(a.nome); _parStatus = '';
+    App.navigate('estoque');
+  };
+}
+
+// ------------------------------------------- Modal: plano de uma pasta inteira
+function abrirPlanoParadaPasta(pastaId) {
+  const pasta = pastaId ? Store.get('pastas', pastaId) : null;
+  const descendentesPasta = (id) => {
+    const ids = new Set([id]);
+    let mudou = true;
+    while (mudou) { mudou = false; Store.all('pastas').forEach(p => { if (p.parentId && ids.has(p.parentId) && !ids.has(p.id)) { ids.add(p.id); mudou = true; } }); }
+    return ids;
+  };
+  const body = document.createElement('div');
+  const footer = document.createElement('div');
+  footer.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;width:100%;';
+  footer.innerHTML = `<button class="btn" id="ppPastaAba">${Icon('layers', 14)} Abrir aba Parada</button><button class="btn btn-primary" id="ppPastaFechar">Fechar</button>`;
+  App.openModal({ title: `Plano da Parada — ${pasta ? pasta.nome.trim() : 'Todos os ativos'}`, body, footer, size: 'lg' });
+
+  function desenhar() {
+    const pastasIds = pasta ? descendentesPasta(pasta.id) : null;
+    const ativos = Store.all('ativos').filter(a => !pastasIds || pastasIds.has(a.pastaId));
+    const setoresPasta = new Set(ativos.map(parSetorDoAtivo));
+    const { porAtivo, soltas } = parLinhasPorAtivo();
+    const linhasDe = id => porAtivo.get(id) || [];
+    const comMat = ativos.filter(a => linhasDe(a.id).length).length;
+    const totalItens = ativos.reduce((s, a) => s + linhasDe(a.id).length, 0);
+    const totalValor = ativos.reduce((s, a) => s + linhasDe(a.id).reduce((t, l) => t + l.qtde * (l.valorUnit || 0), 0), 0);
+
+    // Nomes da planilha sem vínculo, só dos setores desta pasta.
+    const gruposSoltos = new Map();
+    soltas.filter(l => !pasta || setoresPasta.has(l.setor)).forEach(l => {
+      const k = parChaveEquip(l.setor, l.equipamento);
+      if (!gruposSoltos.has(k)) gruposSoltos.set(k, { chave: k, setor: l.setor, equipamento: l.equipamento || '(sem equipamento)', n: 0 });
+      gruposSoltos.get(k).n++;
+    });
+    const soltosArr = [...gruposSoltos.values()].sort((x, y) => x.setor.localeCompare(y.setor) || x.equipamento.localeCompare(y.equipamento));
+    const candidatosDoSetor = s => Store.all('ativos').filter(a => parSetorDoAtivo(a) === s).sort((x, y) => String(x.nome).localeCompare(String(y.nome), 'pt-BR', { numeric: true }));
+    const ativosOrd = [...ativos].sort((x, y) => (linhasDe(y.id).length > 0) - (linhasDe(x.id).length > 0) || parSetorDoAtivo(x).localeCompare(parSetorDoAtivo(y)) || String(x.tag).localeCompare(String(y.tag), 'pt-BR', { numeric: true }));
+
+    body.innerHTML = `
+      <div class="grid grid-4" style="margin-bottom:14px;">
+        <div class="kpi-card"><div class="kpi-label">Equipamentos</div><div class="kpi-value" style="font-size:22px;">${ativos.length}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Com material</div><div class="kpi-value" style="font-size:22px;color:var(--success);">${comMat}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Materiais</div><div class="kpi-value" style="font-size:22px;">${totalItens}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Valor</div><div class="kpi-value" style="font-size:18px;">${App.fmtMoney(totalValor)}</div></div>
+      </div>
+      ${soltosArr.length ? `
+      <div class="card" style="margin-bottom:14px;border-color:rgba(242,183,5,.45);">
+        <div class="flex" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <div style="font-weight:600;font-size:13px;">${Icon('alert', 14)} ${soltosArr.length} equipamento(s) da planilha sem vínculo com a árvore</div>
+          <button class="btn btn-sm btn-accent" id="ppVincTodos">${Icon('check', 13)} Vincular todos os sugeridos</button>
+        </div>
+        <div class="text-muted" style="font-size:11.5px;margin-bottom:8px;">O nome na planilha é diferente do nome na árvore. Escolha o ativo correspondente — a sugestão já vem marcada quando é parecida.</div>
+        <div style="max-height:260px;overflow-y:auto;">
+          <table style="width:100%;font-size:12.5px;">
+            <tbody>${soltosArr.map(g => {
+              const cands = candidatosDoSetor(g.setor);
+              const sug = parSugerirAtivo(g.equipamento, cands);
+              return `<tr>
+                <td class="cell-tag" style="width:46px;">${escapeHtml(g.setor)}</td>
+                <td><strong>${escapeHtml(g.equipamento)}</strong> <span class="text-muted">(${g.n})</span></td>
+                <td style="width:45%;"><select data-pp-vsel="${escapeHtml(g.chave)}" style="width:100%;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:5px 7px;color:var(--text);font-size:12.5px;">
+                  <option value="">— escolher ativo —</option>
+                  ${cands.map(c => `<option value="${c.id}" ${sug && sug.id === c.id ? 'selected' : ''}>${escapeHtml(String(c.nome).trim())} · ${escapeHtml(String(c.tag || '').trim())}</option>`).join('')}
+                </select>${sug ? '<div class="text-muted" style="font-size:10.5px;">sugerido</div>' : ''}</td>
+                <td style="width:80px;"><button class="btn btn-sm" data-pp-vinc="${escapeHtml(g.chave)}">Vincular</button></td>
+              </tr>`; }).join('')}</tbody>
+          </table>
+        </div>
+      </div>` : ''}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Setor</th><th>TAG</th><th>Equipamento</th><th style="text-align:right;">Materiais</th><th style="text-align:right;">Valor</th><th></th></tr></thead>
+          <tbody>${ativosOrd.map(a => { const ls = linhasDe(a.id); const v = ls.reduce((t, l) => t + l.qtde * (l.valorUnit || 0), 0); return `
+            <tr>
+              <td class="cell-tag">${escapeHtml(parSetorDoAtivo(a))}</td>
+              <td class="cell-tag">${escapeHtml(String(a.tag || '').trim())}</td>
+              <td><strong>${escapeHtml(String(a.nome).trim())}</strong></td>
+              <td style="text-align:right;">${ls.length ? `<span class="badge badge-accent">${ls.length}</span>` : '<span class="text-muted">—</span>'}</td>
+              <td style="text-align:right;">${v ? App.fmtMoney(v) : '—'}</td>
+              <td><button class="btn btn-sm ${ls.length ? '' : 'btn-primary'}" data-pp-ativo="${a.id}">${Icon(ls.length ? 'eye' : 'plus', 13)} ${ls.length ? 'Ver / editar' : 'Planejar'}</button></td>
+            </tr>`; }).join('') || `<tr><td colspan="6"><div class="empty">${Icon('box', 26)}<span>Nenhum ativo nesta pasta.</span></div></td></tr>`}</tbody>
+        </table>
+      </div>`;
+    renderIcons(body);
+
+    const vincular = (pares) => {
+      const v = { ...parVinculos() };
+      pares.forEach(([k, id]) => { if (id) v[k] = id; });
+      Store.config = { ...Store.config, paradaVinculos: v };
+    };
+    body.querySelectorAll('[data-pp-vinc]').forEach(b => b.addEventListener('click', () => {
+      const k = b.dataset.ppVinc;
+      const sel = body.querySelector(`[data-pp-vsel="${CSS.escape(k)}"]`);
+      if (!sel.value) { App.toast('Escolha o ativo correspondente.', 'danger'); return; }
+      vincular([[k, sel.value]]);
+      App.toast('Equipamento vinculado.', 'success');
+      desenhar();
+    }));
+    body.querySelector('#ppVincTodos')?.addEventListener('click', () => {
+      const pares = [...body.querySelectorAll('[data-pp-vsel]')].filter(s => s.value).map(s => [s.dataset.ppVsel, s.value]);
+      if (!pares.length) { App.toast('Nenhuma sugestão selecionada.', 'danger'); return; }
+      vincular(pares);
+      App.toast(`${pares.length} equipamento(s) vinculado(s).`, 'success');
+      desenhar();
+    });
+    body.querySelectorAll('[data-pp-ativo]').forEach(b => b.addEventListener('click', () => abrirPlanoParadaAtivo(b.dataset.ppAtivo, { voltar: pastaId || 'raiz' })));
+  }
+  desenhar();
+  document.getElementById('ppPastaFechar').onclick = App.closeModal;
+  document.getElementById('ppPastaAba').onclick = () => { App.closeModal(); _estAba = 'parada'; App.navigate('estoque'); };
 }

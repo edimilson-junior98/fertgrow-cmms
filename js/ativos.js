@@ -365,6 +365,7 @@ function renderPainelGrupo() {
   const areas = [...new Set(base.map(a => a.area))];
   const pastaAtual = _arvoreSel.tipo === 'pasta' ? Store.get('pastas', _arvoreSel.id) : null;
   const ativos = bensRaizVisiveis();
+  const parCont = typeof parContagemPorAtivo === 'function' ? parContagemPorAtivo() : new Map();
   return `
     <div class="view-head">
       <div>
@@ -373,6 +374,7 @@ function renderPainelGrupo() {
         <div class="sub">${ativos.length} bem(ns)${pastaAtual ? ' neste grupo' : ' cadastrados na planta'}</div>
       </div>
       <div class="view-actions">
+        <button class="btn btn-accent" id="btnPlanoParada" title="Listar/planejar os materiais da parada de manutenção dos equipamentos deste grupo">${Icon('wrench',15)} Plano da Parada</button>
         <button class="btn" id="btnSyncMelvin">${Icon('refresh',15)} Sincronizar Melvin</button>
         <button class="btn" id="btnImportAtivos">${Icon('upload',15)} Importar Excel/CSV</button>
         <button class="btn btn-primary" id="btnNovoAtivo">${Icon('plus',15)} Novo Bem</button>
@@ -395,7 +397,7 @@ function renderPainelGrupo() {
             <tr>
               <td class="cell-tag">${a.tag}</td>
               <td class="cell-tag">${a.codigoAtivo || '—'}</td>
-              <td><strong>${a.nome}</strong> ${seloMotorredutor(a.id)}<div class="cell-tag">${a.fabricante || '—'} · ${a.modelo || '—'}</div></td>
+              <td><strong>${a.nome}</strong> ${seloMotorredutor(a.id)}${parCont.get(a.id) ? ` <span class="badge badge-accent" style="cursor:pointer;" data-par-ativo="${a.id}" title="Materiais planejados para a parada">${Icon('wrench',11)} ${parCont.get(a.id).n} mat. parada</span>` : ''}<div class="cell-tag">${a.fabricante || '—'} · ${a.modelo || '—'}</div></td>
               <td>${a.familia || '—'}</td>
               <td class="cell-tag">${a.pastaId ? Store.caminhoPasta(a.pastaId) : '— raiz —'}</td>
               <td>${a.area}</td>
@@ -404,6 +406,7 @@ function renderPainelGrupo() {
               <td><span class="badge badge-${App.badgeForStatus(a.status)}">${a.status}</span></td>
               <td><div class="row-actions">
                 <button class="btn btn-sm" data-view-ativo="${a.id}" title="Ver">${Icon('eye',14)}</button>
+                <button class="btn btn-sm" data-par-ativo="${a.id}" title="Materiais da Parada">${Icon('wrench',14)}</button>
                 <button class="btn btn-sm" data-edit-ativo="${a.id}" title="Editar">${Icon('edit',14)}</button>
                 <button class="btn btn-sm" data-dup-ativo="${a.id}" title="Duplicar">${Icon('package',14)}</button>
                 <button class="btn btn-sm" data-move-ativo="${a.id}" title="Mover de grupo">${Icon('refresh',14)}</button>
@@ -425,6 +428,8 @@ function bindPainelGrupoEvents() {
     const pastaId = _arvoreSel.tipo === 'pasta' ? _arvoreSel.id : null;
     Importacao.abrirModalImportAtivos(pastaId);
   });
+  document.getElementById('btnPlanoParada')?.addEventListener('click', () => abrirPlanoParadaPasta(_arvoreSel.tipo === 'pasta' ? _arvoreSel.id : null));
+  document.querySelectorAll('[data-par-ativo]').forEach(b => b.addEventListener('click', (e) => { e.stopPropagation(); abrirPlanoParadaAtivo(b.dataset.parAtivo); }));
   document.getElementById('btnSyncMelvin')?.addEventListener('click', (e) => {
     const btn = e.currentTarget;
     const antigosNaoMelvin = Store.all('ativos').filter(a => !a.melvinId).length + Store.all('pastas').filter(p => !p.melvinId).length;
@@ -495,6 +500,7 @@ function renderPainelBem(bemId) {
       </div>
       <div class="view-actions">
         <button class="btn" id="btnVoltarBem">${Icon('arrow-left',14)} Voltar</button>
+        <button class="btn btn-accent" id="btnParadaBem">${Icon('wrench',15)} Materiais da Parada${(() => { const c = typeof parContagemPorAtivo === 'function' ? parContagemPorAtivo().get(bem.id) : null; return c ? ` (${c.n})` : ''; })()}</button>
         <button class="btn" data-edit-ativo="${bem.id}">${Icon('edit',15)} Editar Bem</button>
         <button class="btn btn-primary" id="btnNovoSubBem">${Icon('plus',15)} Novo Sub-Bem</button>
       </div>
@@ -534,6 +540,7 @@ function bindPainelBemEvents(bemId) {
     else _arvoreSel = { tipo: 'raiz', id: null };
     App.navigate('ativos', true);
   });
+  document.getElementById('btnParadaBem')?.addEventListener('click', () => abrirPlanoParadaAtivo(bemId));
   document.getElementById('btnNovoSubBem')?.addEventListener('click', () => abrirFormAtivo(null, { pastaId: null, parentAtivoId: bemId }));
   document.querySelectorAll('[data-view-ativo]').forEach(b => b.addEventListener('click', () => abrirDetalheAtivo(b.dataset.viewAtivo)));
   document.querySelectorAll('[data-edit-ativo]').forEach(b => b.addEventListener('click', () => abrirFormAtivo(b.dataset.editAtivo)));
