@@ -138,6 +138,7 @@ function renderPaneParada() {
           Os materiais de todos os setores são somados por código, cruzados com o saldo do estoque e ficam prontos para virar Solicitação de Compra.
         </p>
         <button class="btn btn-primary" id="btnParImportar">${Icon('upload', 15)} Importar escopo da parada</button>
+        <button class="btn" id="btnParAdicionar">${Icon('plus', 15)} Adicionar material manualmente</button>
       </div>`;
   }
 
@@ -157,6 +158,7 @@ function renderPaneParada() {
         <div class="text-muted" style="font-size:12px;">${cfg ? `Importado de "${escapeHtml(cfg.arquivo || '')}" em ${escapeHtml(cfg.data || '')} · ` : ''}${d.todas.length} linhas de escopo em ${d.setores.length} setor(es)</div>
       </div>
       <div class="flex" style="gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-sm btn-primary" id="btnParAdicionar">${Icon('plus', 14)} Adicionar material</button>
         <button class="btn btn-sm" id="btnParImportar">${Icon('upload', 14)} Reimportar escopo</button>
         <button class="btn btn-sm" id="btnParExportar">${Icon('download', 14)} Exportar Excel</button>
         <button class="btn btn-sm btn-danger" id="btnParLimpar" title="Apaga o escopo importado">${Icon('trash', 14)}</button>
@@ -240,7 +242,7 @@ function renderPaneParada() {
             </tr>
             ${aberto ? `<tr><td></td><td colspan="${nCols - 1}" style="background:var(--surface-2);padding:10px 14px;">
               <table style="width:100%;font-size:12.5px;">
-                <thead><tr><th>Setor</th><th>Equipamento</th><th>Item</th><th>Atividade / Tarefa</th><th style="text-align:right;">Qtde</th><th>SC</th><th>Status</th></tr></thead>
+                <thead><tr><th>Setor</th><th>Equipamento</th><th>Item</th><th>Atividade / Tarefa</th><th style="text-align:right;">Qtde</th><th>SC</th><th>Status</th><th></th></tr></thead>
                 <tbody>${[...g.linhas].sort((a, b) => a.setor.localeCompare(b.setor) || String(a.item).localeCompare(String(b.item), 'pt-BR', { numeric: true })).map(l => `
                   <tr>
                     <td class="cell-tag">${escapeHtml(l.setor)}</td>
@@ -250,6 +252,7 @@ function renderPaneParada() {
                     <td style="text-align:right;">${parFmtQtd(l.qtde)} ${escapeHtml(l.unidade)}</td>
                     <td class="cell-tag">${escapeHtml(l._sc || '—')}</td>
                     <td><span class="badge badge-${PAR_STATUS_BADGE[l._status]}">${l._status}</span></td>
+                    <td style="white-space:nowrap;">${l.manual ? '<span class="badge badge-accent" title="Adicionado manualmente" style="margin-right:4px;">manual</span>' : ''}<button class="btn btn-sm" data-par-edit="${l.id}" title="Editar">${Icon('edit', 12)}</button> <button class="btn btn-sm btn-danger" data-par-del="${l.id}" title="Excluir linha">${Icon('trash', 12)}</button></td>
                   </tr>`).join('')}</tbody>
               </table></td></tr>` : ''}`;
           }).join('') || `<tr><td colspan="${setorCols.length + 11}"><div class="empty">${Icon('search', 26)}<span>Nenhum material corresponde aos filtros.</span></div></td></tr>`}
@@ -261,7 +264,7 @@ function renderPaneParada() {
         <thead><tr>
           <th>Setor</th><th>Equipamento</th><th>Item</th><th>Tarefa</th>
           <th style="text-align:right;">Qtde</th><th>UN</th><th>Código</th><th>Material</th>
-          <th style="text-align:right;">Valor Total</th><th>SC</th><th>Status</th>
+          <th style="text-align:right;">Valor Total</th><th>SC</th><th>Status</th><th></th>
         </tr></thead>
         <tbody>
           ${d.linhasFiltradas.slice(0, PAR_LIMITE_DETALHADO).map(l => `
@@ -277,7 +280,8 @@ function renderPaneParada() {
               <td style="text-align:right;">${l.valorUnit ? App.fmtMoney(l.qtde * l.valorUnit) : '—'}</td>
               <td class="cell-tag">${escapeHtml(l._sc || '—')}</td>
               <td><span class="badge badge-${PAR_STATUS_BADGE[l._status]}">${l._status}</span></td>
-            </tr>`).join('') || `<tr><td colspan="11"><div class="empty">${Icon('search', 26)}<span>Nenhuma linha corresponde aos filtros.</span></div></td></tr>`}
+              <td style="white-space:nowrap;">${l.manual ? '<span class="badge badge-accent" title="Adicionado manualmente" style="margin-right:4px;">manual</span>' : ''}<button class="btn btn-sm" data-par-edit="${l.id}" title="Editar">${Icon('edit', 12)}</button> <button class="btn btn-sm btn-danger" data-par-del="${l.id}" title="Excluir linha">${Icon('trash', 12)}</button></td>
+            </tr>`).join('') || `<tr><td colspan="12"><div class="empty">${Icon('search', 26)}<span>Nenhuma linha corresponde aos filtros.</span></div></td></tr>`}
         </tbody>
       </table>
     </div>
@@ -289,6 +293,16 @@ function renderPaneParada() {
 function ligarEventosParada() {
   const rerender = () => App.navigate('estoque', true);
   document.getElementById('btnParImportar')?.addEventListener('click', abrirImportParada);
+  document.getElementById('btnParAdicionar')?.addEventListener('click', () => abrirFormMaterialParada());
+  document.querySelectorAll('[data-par-edit]').forEach(b => b.addEventListener('click', () => abrirFormMaterialParada(b.dataset.parEdit)));
+  document.querySelectorAll('[data-par-del]').forEach(b => b.addEventListener('click', () => {
+    const l = Store.get('paradaEscopo', b.dataset.parDel);
+    if (!l) return;
+    App.confirmAction(`Excluir a linha ${escapeHtml(l.codigo)} — ${escapeHtml(l.equipamento || l.setor)}?`, () => {
+      Store.remove('paradaEscopo', l.id);
+      App.toast('Linha excluída.', 'success');
+    });
+  }));
   document.getElementById('btnParExportar')?.addEventListener('click', exportarParadaExcel);
   document.getElementById('btnParLimpar')?.addEventListener('click', () => {
     App.confirmAction('Apagar todo o escopo da parada importado? As Solicitações de Compra já registradas não são afetadas.', () => {
@@ -375,6 +389,159 @@ function solicitarCompraParada() {
   });
 }
 
+// Nome da pasta da árvore de Ativos → setor usado no escopo da parada.
+// "PLANTA 04" → P04 · "DESCARGA" → DES · outras pastas ficam com o próprio nome.
+function parSetorDaPasta(nome) {
+  const n = String(nome || '').trim().toUpperCase();
+  const m = n.match(/PLANTA\s*0*(\d+)/);
+  if (m) return 'P' + m[1].padStart(2, '0');
+  if (/^DESCARGA/.test(n)) return 'DES';
+  return n;
+}
+
+// --------------------------------------------------- Adicionar / editar manual
+// Mesmos campos da planilha. Setor livre (ex.: "P04" cria uma planta nova).
+// O código busca descrição/UN/valor primeiro no próprio escopo e depois no Estoque.
+function abrirFormMaterialParada(id) {
+  const atual = id ? Store.get('paradaEscopo', id) : null;
+  const escopo = Store.all('paradaEscopo');
+  const setores = [...new Set(escopo.map(l => l.setor))].sort();
+  const equips = [...new Set(escopo.map(l => l.equipamento).filter(Boolean))].sort();
+  const catalogo = new Map();
+  Store.all('estoque').forEach(e => { if (e.codigo && !catalogo.has(e.codigo)) catalogo.set(e.codigo, { descricao: e.descricao, unidade: (e.unidade || 'UND').toUpperCase(), valorUnit: e.custoUnitario || 0 }); });
+  escopo.forEach(l => catalogo.set(l.codigo, { descricao: l.descricao, unidade: l.unidade, valorUnit: l.valorUnit || catalogo.get(l.codigo)?.valorUnit || 0 }));
+  const ult = abrirFormMaterialParada._ultimo || {};
+  const v = atual || { setor: _parSetor || ult.setor || '', equipamento: ult.equipamento || '', item: ult.item || '', atividade: ult.atividade || '', ativoId: ult.ativoId || '' };
+  const campo = (idc, label, val, extra = '') => `<div class="field ${extra}"><label>${label}</label><input id="${idc}" value="${escapeHtml(val ?? '')}" ${idc === 'pmSetor' ? 'list="pmSetores"' : idc === 'pmEquip' ? 'list="pmEquips"' : idc === 'pmCodigo' ? 'list="pmCodigos"' : ''}></div>`;
+
+  const body = document.createElement('div');
+  body.innerHTML = `
+    <datalist id="pmSetores">${setores.map(s => `<option value="${escapeHtml(s)}">`).join('')}</datalist>
+    <datalist id="pmEquips">${equips.map(s => `<option value="${escapeHtml(s)}">`).join('')}</datalist>
+    <datalist id="pmCodigos">${[...catalogo.entries()].slice(0, 5000).map(([c, x]) => `<option value="${escapeHtml(c)}">${escapeHtml(x.descricao || '')}</option>`).join('')}</datalist>
+    <div class="section-title" style="margin:0 0 6px;">Equipamento — árvore de Ativos</div>
+    <div style="border:1px solid var(--border);border-radius:8px;margin-bottom:14px;">
+      <div style="padding:8px;border-bottom:1px solid var(--border-soft);">
+        <input id="pmArvBusca" placeholder="Buscar equipamento ou TAG na árvore..." style="width:100%;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:7px 10px;color:var(--text);font-size:13px;box-sizing:border-box;">
+      </div>
+      <div id="pmArvore" style="max-height:230px;overflow-y:auto;padding:4px 0;"></div>
+    </div>
+    <div class="form-grid">
+      ${campo('pmSetor', 'Setor / Planta *', v.setor)}
+      ${campo('pmEquip', 'Equipamento', v.equipamento)}
+      ${campo('pmItem', 'Item', v.item)}
+      ${campo('pmAtiv', 'Atividade principal', v.atividade)}
+      ${campo('pmTarefa', 'Tarefa', v.tarefa, 'field-span-2')}
+      ${campo('pmCodigo', 'Código *', v.codigo)}
+      ${campo('pmDesc', 'Material *', v.descricao)}
+      ${campo('pmQtde', 'Qtde *', v.qtde)}
+      ${campo('pmUn', 'UN', v.unidade || 'UND')}
+      ${campo('pmValor', 'Valor Unit. (R$)', v.valorUnit || '')}
+    </div>
+    <p class="text-muted" style="font-size:11.5px;margin:10px 0 0;">Para uma planta nova é só digitar o setor (ex.: <strong>P04</strong>). Ao digitar o código, material, UN e valor são preenchidos pelo escopo ou pelo Estoque.</p>`;
+  const footer = document.createElement('div');
+  footer.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;width:100%;flex-wrap:wrap;';
+  footer.innerHTML = `<button class="btn" id="pmCancel">Cancelar</button>
+    ${atual ? '' : `<button class="btn btn-accent" id="pmSalvarOutro">${Icon('plus', 14)} Salvar e adicionar outro</button>`}
+    <button class="btn btn-primary" id="pmSalvar">${Icon('check', 14)} Salvar</button>`;
+  App.openModal({ title: atual ? 'Editar material da parada' : 'Adicionar material à parada', body, footer, size: 'lg' });
+  renderIcons();
+  const $ = i => document.getElementById(i);
+
+  // Árvore: pastas (Store.caminhoPasta) com seus ativos; clicar num ativo
+  // preenche Equipamento e Setor. Pastas começam fechadas, exceto a do setor atual
+  // ou quando há busca.
+  const ativos = Store.all('ativos');
+  const porPasta = new Map();
+  ativos.forEach(a => {
+    const caminho = Store.caminhoPasta(a.pastaId) || 'Sem pasta';
+    if (!porPasta.has(caminho)) porPasta.set(caminho, []);
+    porPasta.get(caminho).push(a);
+  });
+  const pastasOrdenadas = [...porPasta.keys()].sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+  const abertas = new Set();
+  let ativoSel = v.ativoId || '';
+  function desenharArvore() {
+    const q = $('pmArvBusca').value.trim().toLowerCase();
+    const setorAtual = $('pmSetor').value.trim().toUpperCase();
+    $('pmArvore').innerHTML = pastasOrdenadas.map(caminho => {
+      const nomePasta = caminho.split(' / ').pop();
+      const setor = parSetorDaPasta(nomePasta);
+      const lista = porPasta.get(caminho)
+        .filter(a => !q || `${a.tag} ${a.nome}`.toLowerCase().includes(q) || caminho.toLowerCase().includes(q))
+        .sort((a, b) => String(a.tag).localeCompare(String(b.tag), 'pt-BR', { numeric: true }));
+      if (!lista.length) return '';
+      const aberta = q || abertas.has(caminho) || (setorAtual && setor === setorAtual);
+      return `
+        <div data-pm-pasta="${escapeHtml(caminho)}" style="padding:6px 12px;cursor:pointer;font-weight:600;font-size:12.5px;display:flex;justify-content:space-between;">
+          <span>${aberta ? '▾' : '▸'} 📁 ${escapeHtml(nomePasta.trim())}</span>
+          <span class="text-muted" style="font-weight:400;">${escapeHtml(setor)} · ${lista.length}</span>
+        </div>
+        ${aberta ? lista.map(a => `
+          <div data-pm-ativo="${a.id}" style="padding:5px 12px 5px 34px;cursor:pointer;font-size:12.5px;${a.id === ativoSel ? 'background:color-mix(in srgb, var(--accent) 18%, transparent);' : ''}">
+            <span class="cell-tag" style="margin-right:8px;">${escapeHtml(String(a.tag || '').trim())}</span>${escapeHtml(String(a.nome || '').trim())}
+          </div>`).join('') : ''}`;
+    }).join('') || '<div class="text-muted" style="padding:10px 12px;font-size:12.5px;">Nenhum ativo encontrado.</div>';
+    $('pmArvore').querySelectorAll('[data-pm-pasta]').forEach(el => el.addEventListener('click', () => {
+      const c = el.dataset.pmPasta;
+      if (abertas.has(c)) abertas.delete(c); else abertas.add(c);
+      desenharArvore();
+    }));
+    $('pmArvore').querySelectorAll('[data-pm-ativo]').forEach(el => el.addEventListener('click', () => {
+      const a = Store.get('ativos', el.dataset.pmAtivo);
+      if (!a) return;
+      ativoSel = a.id;
+      $('pmEquip').value = String(a.nome || '').trim().toUpperCase();
+      $('pmSetor').value = parSetorDaPasta(Store.caminhoPasta(a.pastaId).split(' / ').pop());
+      desenharArvore();
+      $('pmCodigo').focus();
+    }));
+  }
+  $('pmArvBusca').addEventListener('input', desenharArvore);
+  $('pmEquip').addEventListener('input', () => { ativoSel = ''; });
+  desenharArvore();
+
+  $('pmCodigo').addEventListener('change', () => {
+    const c = $('pmCodigo').value.trim().toUpperCase();
+    $('pmCodigo').value = c;
+    const x = catalogo.get(c);
+    if (!x) return;
+    if (!$('pmDesc').value.trim() || !atual) $('pmDesc').value = x.descricao || '';
+    $('pmUn').value = x.unidade || 'UND';
+    if (x.valorUnit) $('pmValor').value = x.valorUnit;
+  });
+  $('pmCancel').onclick = App.closeModal;
+  const num = s => Number(String(s).trim().replace(/\./g, (m, o, str) => str.includes(',') ? '' : '.').replace(',', '.')) || 0;
+  function salvar(outro) {
+    const dados = {
+      setor: $('pmSetor').value.trim().toUpperCase(),
+      equipamento: $('pmEquip').value.trim().toUpperCase(),
+      item: $('pmItem').value.trim(),
+      atividade: $('pmAtiv').value.trim(),
+      tarefa: $('pmTarefa').value.trim(),
+      codigo: $('pmCodigo').value.trim().toUpperCase(),
+      descricao: $('pmDesc').value.trim().toUpperCase(),
+      unidade: ($('pmUn').value.trim() || 'UND').toUpperCase(),
+      qtde: num($('pmQtde').value),
+      valorUnit: num($('pmValor').value),
+      ativoId: ativoSel || '',
+      ativoTag: ativoSel ? String(Store.get('ativos', ativoSel)?.tag || '').trim() : '',
+    };
+    if (!dados.setor || !dados.codigo || !dados.descricao || !(dados.qtde > 0)) {
+      App.toast('Preencha Setor, Código, Material e uma quantidade maior que zero.', 'danger');
+      return;
+    }
+    abrirFormMaterialParada._ultimo = { setor: dados.setor, equipamento: dados.equipamento, item: dados.item, atividade: dados.atividade, ativoId: dados.ativoId };
+    if (atual) { Store.update('paradaEscopo', atual.id, dados); App.toast('Material atualizado.', 'success'); App.closeModal(); return; }
+    Store.add('paradaEscopo', { ...dados, qtdeDesejada: dados.qtde, manual: true });
+    App.toast(`${dados.codigo} adicionado em ${dados.setor}.`, 'success');
+    App.closeModal();
+    if (outro) abrirFormMaterialParada();
+  }
+  $('pmSalvar').onclick = () => salvar(false);
+  $('pmSalvarOutro')?.addEventListener('click', () => salvar(true));
+}
+
 // ------------------------------------------------------------------ Import
 function abrirImportParada() {
   const body = document.createElement('div');
@@ -384,7 +551,7 @@ function abrirImportParada() {
       <div class="field field-span-2"><label>Nome da parada</label><input id="parNome" value="${escapeHtml(Store.config.paradaImport?.nome || `Parada Técnica ${new Date().getFullYear() + (new Date().getMonth() >= 9 ? 1 : 0)}`)}"></div>
       <div class="field field-span-2"><label>Planilha (.xlsx)</label><input type="file" id="parArquivo" accept=".xlsx,.xlsm,.xls"></div>
     </div>
-    <p class="text-muted" style="font-size:11.5px;margin:10px 0 0;">Reimportar substitui o escopo atual. Linhas que já tinham sido solicitadas pelo CMMS continuam marcadas como "Solicitado".</p>
+    <p class="text-muted" style="font-size:11.5px;margin:10px 0 0;">Reimportar substitui o escopo atual (os materiais adicionados manualmente são mantidos). Linhas que já tinham sido solicitadas pelo CMMS continuam marcadas como "Solicitado".</p>
     <div id="parPreview" style="margin-top:12px;"></div>`;
   const footer = document.createElement('div');
   footer.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;width:100%;';
@@ -425,11 +592,13 @@ function abrirImportParada() {
     // Preserva o vínculo com Solicitações já feitas pelo CMMS.
     const chave = l => `${l.setor}|${l.codigo}|${l.equipamento}|${l.tarefa}`;
     const antigos = new Map(Store.all('paradaEscopo').filter(l => l.solicitacaoId).map(l => [chave(l), l.solicitacaoId]));
+    const manuais = Store.all('paradaEscopo').filter(l => l.manual); // adicionados à mão não se perdem ao reimportar
     Store.all('paradaEscopo').splice(0);
     lidas.linhas.forEach(l => {
       const solicitacaoId = antigos.get(chave(l));
       Store.addSilent('paradaEscopo', solicitacaoId ? { ...l, solicitacaoId } : l);
     });
+    manuais.forEach(l => Store.addSilent('paradaEscopo', l));
     _parSelecionados.clear(); _parSetor = '';
     App.closeModal();
     Store.config = { ...Store.config, paradaImport: {
