@@ -194,7 +194,7 @@ function renderPaneParada() {
         <button class="btn btn-sm btn-primary" id="btnParAdicionar">${Icon('plus', 14)} Adicionar material</button>
         <button class="btn btn-sm" id="btnParArvore" title="Ver o plano por equipamento da árvore de Ativos e vincular os nomes da planilha">${Icon('wrench', 14)} Plano pela árvore</button>
         <button class="btn btn-sm" id="btnParImportar">${Icon('upload', 14)} Reimportar escopo</button>
-        <button class="btn btn-sm" id="btnParExportar">${Icon('download', 14)} Exportar Excel</button>
+        <button class="btn btn-sm" id="btnParExportar" title="Relatório do que está sendo pedido por planta e por equipamento — Excel ou PDF">${Icon('download', 14)} Relatório</button>
         ${parBotaoDesfazer()}
         <button class="btn btn-sm btn-danger" id="btnParExcluirSel" ${nSel ? '' : 'disabled'} title="Exclui do escopo os códigos marcados na tabela">${Icon('trash', 14)} Excluir selecionados${nSel ? ` (${nSel})` : ''}</button>
         <button class="btn btn-accent" id="btnParSolicitar" ${nSel ? '' : 'disabled'}>${Icon('mail', 15)} Solicitar Compra${nSel ? ` (${nSel})` : ''}</button>
@@ -343,7 +343,7 @@ function ligarEventosParada() {
       App.toast('Linha excluída.', 'success');
     });
   }));
-  document.getElementById('btnParExportar')?.addEventListener('click', exportarParadaExcel);
+  document.getElementById('btnParExportar')?.addEventListener('click', abrirRelatorioParada);
   document.getElementById('btnParDesfazer')?.addEventListener('click', parRestaurarLixeira);
   document.getElementById('btnParExcluirSel')?.addEventListener('click', () => {
     const d = parDados();
@@ -724,32 +724,193 @@ function lerEscopoParada(wb) {
 }
 
 // ------------------------------------------------------------------ Export
-function exportarParadaExcel() {
-  const salvoSetor = _parSetor, salvoBusca = _parBusca, salvoStatus = _parStatus;
-  _parSetor = ''; _parBusca = ''; _parStatus = '';
-  const d = parDados();
-  _parSetor = salvoSetor; _parBusca = salvoBusca; _parStatus = salvoStatus;
-  const consolidado = d.grupos.map(g => {
-    const o = { 'Código': g.codigo, 'Material': g.descricao, 'UN': g.unidade };
-    d.setores.forEach(s => { o[s] = g.porSetor[s] || 0; });
-    Object.assign(o, {
-      'Total': Math.round(g.total * 100) / 100, 'Saldo Estoque': g.saldo, 'A solicitar': g.sugestao,
-      'Valor Unit.': g.valorUnit, 'Valor Total': Math.round(g.valorTotal * 100) / 100,
-      'Valor a solicitar': Math.round(g.valorPendente * 100) / 100,
-      'SC': [...g.scs].join(', '), 'Status': g.status,
-    });
-    return o;
+
+/* ==========================================================================
+   Relatório: o que está sendo pedido por planta / equipamento / código
+   ========================================================================== */
+function abrirRelatorioParada() {
+  const setores = [...new Set(Store.all('paradaEscopo').map(l => l.setor))].sort();
+  const sel = 'style="width:100%;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:13px;"';
+  App.openModal({
+    title: 'Relatório da Parada',
+    body: `
+      <div class="grid grid-2" style="gap:12px;">
+        <div class="field"><label>Planta / setor</label>
+          <select id="relSetor" ${sel}><option value="">Todos os setores</option>${setores.map(x => `<option ${x === _parSetor ? 'selected' : ''}>${escapeHtml(x)}</option>`).join('')}</select></div>
+        <div class="field"><label>Materiais</label>
+          <select id="relStatus" ${sel}>
+            <option value="">Todos do escopo</option>
+            <option value="pendente">Só o que falta pedir (Sem SC)</option>
+            <option value="pedido">Só o que já foi pedido (Solicitado / Com SC)</option>
+          </select></div>
+      </div>
+      <div class="field" style="margin-top:6px;"><label>Equipamento (opcional)</label>
+        <input id="relEquip" placeholder="Parte do nome — ex.: ELEVADOR" ${sel}></div>
+      <label class="flex" style="gap:6px;align-items:center;font-size:12.5px;margin-top:8px;cursor:pointer;">
+        <input type="checkbox" id="relSoResumo"> No PDF, só o resumo por planta e por equipamento (sem a lista de materiais)
+      </label>
+      <p class="text-muted" style="font-size:12px;margin:12px 0 0;">
+        <strong>Excel:</strong> abas Resumo por Planta, Por Equipamento, Materiais por Equipamento e Consolidado por Código.<br>
+        <strong>PDF:</strong> abre o relatório agrupado Planta → Equipamento, pronto para imprimir ou "Salvar como PDF".
+      </p>`,
+    footer: `<button class="btn" id="relCancel">Cancelar</button>
+      <button class="btn" id="relPdf">${Icon('file', 14)} Imprimir / PDF</button>
+      <button class="btn btn-primary" id="relXls">${Icon('download', 14)} Excel</button>`,
   });
-  const detalhado = d.linhasFiltradas.map(l => ({
-    'Setor': l.setor, 'Equipamento': l.equipamento, 'Item': l.item, 'Atividade': l.atividade, 'Tarefa': l.tarefa,
-    'Qtde': l.qtde, 'UN': l.unidade, 'Código': l.codigo, 'Material': l.descricao,
-    'Valor Unit.': l.valorUnit, 'Valor Total': Math.round(l.qtde * (l.valorUnit || 0) * 100) / 100,
-    'SC': l._sc, 'Status': l._status,
+  const opts = () => ({
+    setor: document.getElementById('relSetor').value,
+    status: document.getElementById('relStatus').value,
+    equip: parNorm(document.getElementById('relEquip').value),
+    soResumo: document.getElementById('relSoResumo').checked,
+  });
+  document.getElementById('relCancel').onclick = App.closeModal;
+  document.getElementById('relXls').onclick = () => { const o = opts(); if (exportarParadaExcel(o)) App.closeModal(); };
+  document.getElementById('relPdf').onclick = () => { const o = opts(); if (imprimirRelatorioParada(o)) App.closeModal(); };
+}
+
+// Monta os dados do relatório com os filtros escolhidos (independe dos filtros da tela).
+function parDadosRelatorio(o) {
+  o = o || {};
+  const salvo = [_parSetor, _parBusca, _parStatus];
+  _parSetor = o.setor || ''; _parBusca = ''; _parStatus = '';
+  const d = parDados();
+  [_parSetor, _parBusca, _parStatus] = salvo;
+  const idx = parIndiceAtivos(), vinc = parVinculos();
+  const okStatus = l => !o.status || (o.status === 'pendente' ? l._status === 'Sem SC' : l._status !== 'Sem SC');
+  const linhas = d.linhasFiltradas
+    .filter(okStatus)
+    .filter(l => !o.equip || parNorm(l.equipamento).includes(o.equip))
+    .map(l => {
+      const aid = parAtivoIdDaLinha(l, idx, vinc);
+      const a = aid ? Store.get('ativos', aid) : null;
+      return { ...l, _tag: a?.tag || '', _valor: Math.round(l.qtde * (l.valorUnit || 0) * 100) / 100 };
+    })
+    .sort((a, b) => a.setor.localeCompare(b.setor) || String(a.equipamento || '').localeCompare(String(b.equipamento || '')) || String(a.item || '').localeCompare(String(b.item || ''), 'pt-BR', { numeric: true }) || a.codigo.localeCompare(b.codigo));
+
+  const novoResumo = () => ({ linhas: 0, codigos: new Set(), equips: new Set(), valor: 0, semSC: 0, solicitado: 0, comSC: 0, scs: new Set() });
+  const somar = (r, l) => {
+    r.linhas++; r.codigos.add(l.codigo); r.equips.add(l.equipamento || '—'); r.valor += l._valor;
+    if (l._status === 'Sem SC') r.semSC += l._valor; else if (l._status === 'Solicitado') r.solicitado += l._valor; else r.comSC += l._valor;
+    if (l._sc) r.scs.add(l._sc);
+  };
+  const porSetor = new Map(), porEquip = new Map(), total = novoResumo();
+  linhas.forEach(l => {
+    if (!porSetor.has(l.setor)) porSetor.set(l.setor, novoResumo());
+    somar(porSetor.get(l.setor), l);
+    const k = l.setor + '|' + (l.equipamento || '—');
+    if (!porEquip.has(k)) porEquip.set(k, { ...novoResumo(), setor: l.setor, equipamento: l.equipamento || '—', tag: l._tag, itens: [] });
+    const e = porEquip.get(k); somar(e, l); e.itens.push(l); if (!e.tag && l._tag) e.tag = l._tag;
+    somar(total, l);
+  });
+  const codigosVisiveis = new Set(linhas.map(l => l.codigo));
+  return { d, linhas, porSetor, porEquip, total, grupos: d.grupos.filter(g => codigosVisiveis.has(g.codigo)) };
+}
+function parDescricaoFiltros(o) {
+  return [o.setor ? `Setor ${o.setor}` : 'Todos os setores',
+    o.status === 'pendente' ? 'só o que falta pedir' : o.status === 'pedido' ? 'só o que já foi pedido' : 'todos os materiais',
+    o.equip ? `equipamento contendo "${o.equip}"` : ''].filter(Boolean).join(' · ');
+}
+
+function exportarParadaExcel(o) {
+  o = o || {};
+  const r = parDadosRelatorio(o);
+  if (!r.linhas.length) { App.toast('Nenhum material com esses filtros.', 'danger'); return false; }
+  const din = v => Math.round(v * 100) / 100;
+  const pct = x => x.valor ? Math.round((x.solicitado + x.comSC) / x.valor * 1000) / 10 : 0;
+  const resumo = [...r.porSetor].map(([setor, x]) => ({
+    'Planta / Setor': setor, 'Equipamentos': x.equips.size, 'Linhas': x.linhas, 'Códigos': x.codigos.size,
+    'Valor total': din(x.valor), 'Falta pedir (Sem SC)': din(x.semSC), 'Solicitado': din(x.solicitado), 'Com SC': din(x.comSC),
+    '% pedido (valor)': pct(x), 'SCs': [...x.scs].join(', '),
   }));
+  resumo.push({ 'Planta / Setor': 'TOTAL', 'Equipamentos': r.porEquip.size, 'Linhas': r.total.linhas, 'Códigos': r.total.codigos.size,
+    'Valor total': din(r.total.valor), 'Falta pedir (Sem SC)': din(r.total.semSC), 'Solicitado': din(r.total.solicitado), 'Com SC': din(r.total.comSC),
+    '% pedido (valor)': pct(r.total), 'SCs': '' });
+  const porEquip = [...r.porEquip.values()].map(e => ({
+    'Planta / Setor': e.setor, 'Equipamento': e.equipamento, 'TAG (árvore)': e.tag, 'Materiais (linhas)': e.linhas, 'Códigos': e.codigos.size,
+    'Valor total': din(e.valor), 'Falta pedir (Sem SC)': din(e.semSC), 'Solicitado': din(e.solicitado), 'Com SC': din(e.comSC),
+    '% pedido (valor)': pct(e), 'SCs': [...e.scs].join(', '),
+  }));
+  const detalhado = r.linhas.map(l => ({
+    'Planta / Setor': l.setor, 'Equipamento': l.equipamento, 'TAG (árvore)': l._tag, 'Item': l.item, 'Atividade': l.atividade, 'Tarefa': l.tarefa,
+    'Código': l.codigo, 'Material': l.descricao, 'Qtde': l.qtde, 'UN': l.unidade,
+    'Valor Unit.': l.valorUnit, 'Valor Total': l._valor, 'SC': l._sc, 'Status': l._status, 'Origem': l.manual ? 'Manual' : 'Planilha',
+  }));
+  const setoresCols = [...r.porSetor.keys()];
+  const consolidado = r.grupos.map(g => {
+    const x = { 'Código': g.codigo, 'Material': g.descricao, 'UN': g.unidade };
+    setoresCols.forEach(s => { x[s] = g.porSetor[s] || 0; });
+    Object.assign(x, {
+      'Total': din(g.total), 'Saldo Estoque': g.saldo, 'A solicitar': g.sugestao,
+      'Valor Unit.': g.valorUnit, 'Valor Total': din(g.valorTotal), 'Valor a solicitar': din(g.valorPendente),
+      'Equipamentos': [...g.equipamentos].join('; '), 'SC': [...g.scs].join(', '), 'Status': g.status,
+    });
+    return x;
+  });
+  const folha = (rows, larguras) => { const ws = XLSX.utils.json_to_sheet(rows); ws['!cols'] = larguras.map(w => ({ wch: w })); return ws; };
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(consolidado), 'Consolidado');
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detalhado), 'Detalhado');
-  XLSX.writeFile(wb, `parada-materiais-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  XLSX.utils.book_append_sheet(wb, folha(resumo, [16, 13, 8, 9, 14, 18, 13, 13, 14, 30]), 'Resumo por Planta');
+  XLSX.utils.book_append_sheet(wb, folha(porEquip, [14, 40, 14, 16, 9, 14, 18, 13, 13, 14, 30]), 'Por Equipamento');
+  XLSX.utils.book_append_sheet(wb, folha(detalhado, [14, 36, 14, 8, 30, 30, 12, 44, 8, 6, 11, 12, 12, 11, 9]), 'Materiais por Equipamento');
+  XLSX.utils.book_append_sheet(wb, folha(consolidado, [12, 44, 6, ...setoresCols.map(() => 8), 9, 12, 11, 11, 12, 15, 50, 14, 11]), 'Consolidado por Código');
+  const sufixo = [o.setor, o.status].filter(Boolean).join('-');
+  XLSX.writeFile(wb, `relatorio-parada${sufixo ? '-' + sufixo : ''}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  App.toast('Relatório Excel gerado.', 'success');
+  return true;
+}
+
+function imprimirRelatorioParada(o) {
+  const r = parDadosRelatorio(o);
+  if (!r.linhas.length) { App.toast('Nenhum material com esses filtros.', 'danger'); return false; }
+  const cfg = Store.config.paradaImport || {};
+  const esc = escapeHtml, $ = v => App.fmtMoney(v || 0);
+  const pct = x => x.valor ? Math.round((x.solicitado + x.comSC) / x.valor * 100) + '%' : '—';
+  const cor = { 'Sem SC': '#b42318', 'Parcial': '#b54708', 'Solicitado': '#175cd3', 'Com SC': '#067647' };
+  const resumoLinha = (nome, x, extra) => `<tr${extra || ''}><td>${nome}</td><td class="n">${x.equips.size}</td><td class="n">${x.linhas}</td><td class="n">${x.codigos.size}</td>
+    <td class="n">${$(x.valor)}</td><td class="n" style="color:${cor['Sem SC']}">${$(x.semSC)}</td><td class="n" style="color:${cor.Solicitado}">${$(x.solicitado)}</td><td class="n" style="color:${cor['Com SC']}">${$(x.comSC)}</td><td class="n">${pct(x)}</td></tr>`;
+  const cabResumo = `<tr><th>Planta / Setor</th><th class="n">Equip.</th><th class="n">Linhas</th><th class="n">Códigos</th><th class="n">Valor total</th><th class="n">Falta pedir</th><th class="n">Solicitado</th><th class="n">Com SC</th><th class="n">% pedido</th></tr>`;
+
+  let secoes = '';
+  r.porSetor.forEach((xs, setor) => {
+    const equips = [...r.porEquip.values()].filter(e => e.setor === setor);
+    secoes += `<section class="planta"><h2>${esc(setor)} <small>${equips.length} equipamento(s) · ${xs.linhas} linha(s) · ${$(xs.valor)} · falta pedir ${$(xs.semSC)}</small></h2>`;
+    if (o.soResumo) {
+      secoes += `<table><tr><th>Equipamento</th><th>TAG</th><th class="n">Linhas</th><th class="n">Valor</th><th class="n">Falta pedir</th><th class="n">Já pedido</th><th>SCs</th></tr>
+        ${equips.map(e => `<tr><td>${esc(e.equipamento)}</td><td>${esc(e.tag)}</td><td class="n">${e.linhas}</td><td class="n">${$(e.valor)}</td><td class="n" style="color:${cor['Sem SC']}">${$(e.semSC)}</td><td class="n">${$(e.solicitado + e.comSC)}</td><td>${esc([...e.scs].join(', '))}</td></tr>`).join('')}</table>`;
+    } else {
+      equips.forEach(e => {
+        secoes += `<div class="equip"><h3>${esc(e.equipamento)}${e.tag ? ` <span class="tag">${esc(e.tag)}</span>` : ''} <small>${e.linhas} material(is) · ${$(e.valor)}${e.semSC ? ` · falta pedir ${$(e.semSC)}` : ''}</small></h3>
+          <table><tr><th>Item</th><th>Atividade / Tarefa</th><th>Código</th><th>Material</th><th class="n">Qtde</th><th>UN</th><th class="n">Valor</th><th>SC</th><th>Status</th></tr>
+          ${e.itens.map(l => `<tr><td>${esc(l.item || '')}</td><td>${esc(l.tarefa || l.atividade || '')}</td><td class="mono">${esc(l.codigo)}</td><td>${esc(l.descricao)}</td>
+            <td class="n">${parFmtQtd(l.qtde)}</td><td>${esc(l.unidade || '')}</td><td class="n">${l._valor ? $(l._valor) : '—'}</td><td class="mono">${esc(l._sc || '')}</td>
+            <td><b style="color:${cor[l._status]}">${l._status}</b></td></tr>`).join('')}</table></div>`;
+      });
+    }
+    secoes += '</section>';
+  });
+
+  const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório da Parada — ${esc(cfg.nome || 'Parada de Manutenção')}</title>
+<style>
+  body{font-family:Segoe UI,Arial,sans-serif;color:#1d2939;margin:24px;font-size:11.5px}
+  h1{font-size:19px;margin:0 0 2px} .sub{color:#667085;margin-bottom:14px}
+  h2{font-size:15px;margin:22px 0 8px;padding:6px 10px;background:#eef4e4;border-left:4px solid #6a9a1f}
+  h2 small,h3 small{font-weight:normal;color:#667085;font-size:11px;margin-left:6px}
+  h3{font-size:12.5px;margin:14px 0 5px} .tag{font-family:Consolas,monospace;font-size:10.5px;background:#f2f4f7;padding:1px 5px;border-radius:4px}
+  table{width:100%;border-collapse:collapse;margin-bottom:6px} th,td{border:1px solid #d0d5dd;padding:3px 6px;text-align:left;vertical-align:top}
+  th{background:#f2f4f7;font-size:10.5px} .n{text-align:right;white-space:nowrap} .mono{font-family:Consolas,monospace;white-space:nowrap}
+  .total td{font-weight:bold;background:#f9fafb} .equip{break-inside:avoid}
+  .noprint{position:fixed;top:12px;right:12px} .noprint button{padding:8px 14px;font-size:13px;cursor:pointer}
+  @media print{.noprint{display:none} body{margin:0} section.planta{break-before:page} section.planta:first-of-type{break-before:auto} @page{size:A4 landscape;margin:12mm}}
+</style></head><body>
+<div class="noprint"><button onclick="print()">Imprimir / Salvar PDF</button></div>
+<h1>${esc(cfg.nome || 'Parada de Manutenção')} — Materiais</h1>
+<div class="sub">${esc(parDescricaoFiltros(o))} · gerado em ${new Date().toLocaleString('pt-BR')}</div>
+<table>${cabResumo}${[...r.porSetor].map(([s, x]) => resumoLinha(esc(s), x)).join('')}${r.porSetor.size > 1 ? resumoLinha('TOTAL', r.total, ' class="total"') : ''}</table>
+${secoes}
+</body></html>`;
+  const w = window.open('', '_blank');
+  if (!w) { App.toast('O navegador bloqueou a janela do relatório — libere pop-ups para este site.', 'danger'); return false; }
+  w.document.open(); w.document.write(html); w.document.close();
+  return true;
 }
 
 /* ==========================================================================
