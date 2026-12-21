@@ -99,6 +99,7 @@ Views.estoque = {
         <div class="tab ${_estAba === 'solicitacoes' ? 'active' : ''}" data-estaba="solicitacoes">Solicitações de Compra${solicitacoesCompra.length ? ` (${solicitacoesCompra.length})` : ''}</div>
         <div class="tab ${_estAba === 'almoxarifado' ? 'active' : ''}" data-estaba="almoxarifado">Solicitações de Almoxarifado${solicitacoesAlmoxarifado.length ? ` (${solicitacoesAlmoxarifado.length})` : ''}</div>
         <div class="tab ${_estAba === 'projetos' ? 'active' : ''}" data-estaba="projetos">Projetos${projetos.length ? ` (${projetos.length})` : ''}</div>
+        <div class="tab ${_estAba === 'parada' ? 'active' : ''}" data-estaba="parada">Parada de Manutenção${Store.all('paradaEscopo').length ? ` (${new Set(Store.all('paradaEscopo').map(l => l.codigo)).size})` : ''}</div>
       </div>
 
       <div id="pane-est-itens" class="${_estAba === 'itens' ? '' : 'hidden'}">
@@ -161,6 +162,10 @@ Views.estoque = {
 
       <div id="pane-est-projetos" class="${_estAba === 'projetos' ? '' : 'hidden'}">
         ${_estAba === 'projetos' ? renderPaneProjetos(projetos, solicitacoes, custoPorCodigo) : ''}
+      </div>
+
+      <div id="pane-est-parada" class="${_estAba === 'parada' ? '' : 'hidden'}">
+        ${_estAba === 'parada' ? renderPaneParada() : ''}
       </div>
     `;
   },
@@ -243,6 +248,8 @@ Views.estoque = {
         App.toast('Registro excluído.', 'success');
       });
     }));
+
+    if (_estAba === 'parada') ligarEventosParada();
 
     document.getElementById('btnNovoProjeto')?.addEventListener('click', () => abrirFormProjeto());
     document.querySelectorAll('[data-edit-projeto]').forEach(b => b.addEventListener('click', () => abrirFormProjeto(b.dataset.editProjeto)));
@@ -720,14 +727,17 @@ function abrirModalSolicitacaoCompra(ids, opts = {}) {
     rotuloSingular = 'Material',
     rotuloPlural = 'materiais',
     aoConcluir = (idsProcessados) => idsProcessados.forEach(id => _estSelecionados.delete(id)),
+    linhasPreparadas = null, // linhas já montadas (ex.: aba Parada) em vez de buscar pelos ids na coleção
+    tipoInicial = '',
+    aoRegistrar = null,      // (solicitacaoSalva, idsProcessados) — chamado depois de gravar a solicitação
   } = opts;
-  const linhas = [...new Set(ids)].map(id => Store.get(colecao, id)).filter(Boolean)
+  const linhas = linhasPreparadas ? linhasPreparadas.map(l => ({ ...l })) : [...new Set(ids)].map(id => Store.get(colecao, id)).filter(Boolean)
     .map(it => ({ id: it.id, codigo: it.codigo, descricao: it.descricao, unidade: (it.unidade || 'un').toUpperCase(), qtde: '' }));
   if (!linhas.length) { App.toast('Nenhum item válido selecionado.', 'danger'); return; }
 
   const linhaHtml = (l, idx) => `
     <tr data-linha-idx="${idx}">
-      <td style="width:120px;"><input type="number" min="1" step="1" class="scQtde" data-idx="${idx}" value="${l.qtde}" placeholder="Qtde"
+      <td style="width:120px;"><input type="number" min="0" step="any" class="scQtde" data-idx="${idx}" value="${l.qtde}" placeholder="Qtde"
         style="width:100%;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:7px 9px;color:var(--text);font-size:13px;box-sizing:border-box;"></td>
       <td style="width:64px;">${l.unidade}</td>
       <td class="cell-tag">${l.codigo}</td>
@@ -1005,6 +1015,7 @@ function abrirModalSolicitacaoCompra(ids, opts = {}) {
     }));
   }
   ligarEventosLinhas();
+  if (tipoInicial && TIPOS_SC.includes(tipoInicial)) document.getElementById('scTipo').value = tipoInicial;
   atualizarCamposTipo();
   atualizarCentroCustoServ();
   renderPreview();
@@ -1050,7 +1061,7 @@ function abrirModalSolicitacaoCompra(ids, opts = {}) {
     const corpo = montarCorpoEmailSolicitacao(validas, meta, copiado, rotuloPlural);
 
     aoConcluir(validas.map(l => l.id)); // limpa a seleção ANTES de salvar, pois o Store dispara um re-render automático da tela
-    Store.add('solicitacoesCompra', {
+    const scSalva = Store.add('solicitacoesCompra', {
       numeroSC: meta.numeroSC || '',
       data: new Date().toISOString().slice(0, 10),
       criadoEm: Date.now(),
@@ -1066,6 +1077,7 @@ function abrirModalSolicitacaoCompra(ids, opts = {}) {
       solicitante: nomeSolicitante,
       itens: validas.map(l => ({ codigo: l.codigo, descricao: l.descricao, unidade: l.unidade, qtde: Number(l.qtde) })),
     });
+    if (aoRegistrar) aoRegistrar(scSalva, validas.map(l => l.id));
 
     window.location.href = `mailto:?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(corpo)}`;
     App.closeModal();

@@ -342,6 +342,7 @@ const Store = (() => {
       projetos: [],
       servicos: [],
       contasContabeis: [],
+      paradaEscopo: [],
       prestadores: [
         { id: uid('pr'), nome: 'Retífica Rolamentos Sul', cnpj: '12.345.678/0001-90', telefone: '(11) 3456-7890', email: 'contato@retificasul.com.br', especialidade: 'Retífica de Motores', endereco: '', ativo: true },
         { id: uid('pr'), nome: 'Motores & Cia Manutenção Industrial', cnpj: '98.765.432/0001-10', telefone: '(11) 2345-6789', email: 'comercial@motoresecia.com.br', especialidade: 'Motores e Redutores', endereco: '', ativo: true },
@@ -420,6 +421,7 @@ const Store = (() => {
     if (!d.projetos) d.projetos = [];
     if (!d.servicos) d.servicos = [];
     if (!d.contasContabeis) d.contasContabeis = [];
+    if (!d.paradaEscopo) d.paradaEscopo = [];
     // Estoque foi trocado para o modelo da planilha do ERP (Produto, Armazém,
     // Grupo, Saldo, Custo, FIFO1...) — zera uma única vez o estoque fictício/antigo
     // de qualquer banco já salvo, para começar limpo e pronto para importação.
