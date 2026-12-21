@@ -313,6 +313,10 @@ function syncEnviarAlteracoes() {
 }
 
 // Se já houver uma configuração salva neste navegador, conecta sozinho ao carregar a página.
+// Só depois do banco local terminar de carregar do IndexedDB (Store.pronto) — senão a
+// comparação com a nuvem poderia usar o banco provisório (seed) e enviá-lo por cima.
 document.addEventListener('DOMContentLoaded', () => {
-  try { syncIniciarCliente(); } catch (e) { console.warn('Sincronização não iniciada:', e); }
+  Store.pronto.finally(() => {
+    try { syncIniciarCliente(); } catch (e) { console.warn('Sincronização não iniciada:', e); }
+  });
 });

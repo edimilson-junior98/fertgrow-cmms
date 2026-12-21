@@ -377,6 +377,40 @@ const Store = (() => {
     return d;
   }
 
+  // Armazenamento local: o banco passou de ~5 milhões de caracteres, que é o
+  // limite do localStorage — a partir daí toda gravação falhava em silêncio
+  // (QuotaExceededError). Agora o banco fica no IndexedDB (sem esse limite).
+  // O localStorage só é lido uma vez, para migrar quem ainda tinha o banco lá,
+  // e depois a chave antiga é apagada para liberar espaço pros filtros/tema.
+  // load() continua síncrono (devolve o que der pra ler na hora); Store.pronto
+  // termina de carregar do IndexedDB — auth.js espera ele antes de App.init().
+  const IDB_NOME = 'fertgrow_cmms', IDB_STORE = 'kv', IDB_FLAG = 'fertgrow_db_no_idb';
+  function idbAbrir() {
+    return new Promise((res, rej) => {
+      if (!window.indexedDB) { rej(new Error('IndexedDB indisponível')); return; }
+      const req = indexedDB.open(IDB_NOME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  }
+  let _idbPromise = null;
+  const idb = () => (_idbPromise = _idbPromise || idbAbrir());
+  function idbGet(chave) {
+    return idb().then(d => new Promise((res, rej) => {
+      const r = d.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(chave);
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+  }
+  function idbPut(chave, valor) {
+    return idb().then(d => new Promise((res, rej) => {
+      const tx = d.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(valor, chave);
+      tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+    }));
+  }
+
+  let _idbOk = false; // true depois que o IndexedDB confirmou uma gravação/leitura
   let db = load();
 
   function load() {
@@ -388,10 +422,25 @@ const Store = (() => {
         return parsed;
       }
     } catch (e) { console.warn('Falha ao carregar DB local, recriando seed.', e); }
-    const fresh = seed();
-    localStorage.setItem(DB_KEY, JSON.stringify(fresh));
-    return fresh;
+    return seed(); // provisório se o banco já estiver no IndexedDB — Store.pronto substitui
   }
+
+  const pronto = (async () => {
+    try {
+      const raw = await idbGet(DB_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        migrate(parsed);
+        db = parsed;
+      } else {
+        await idbPut(DB_KEY, JSON.stringify(db)); // primeira vez: migra do localStorage (ou seed)
+      }
+      _idbOk = true;
+      try { localStorage.removeItem(DB_KEY); localStorage.setItem(IDB_FLAG, '1'); } catch (e) {}
+    } catch (e) {
+      console.warn('IndexedDB indisponível — usando localStorage (limite ~5MB).', e);
+    }
+  })();
 
   // Compatibilidade com bancos salvos antes da árvore de grupos/bens existir.
   function migrate(d) {
@@ -575,8 +624,23 @@ const Store = (() => {
     }
   }
 
+  let _idbFila = Promise.resolve();
+  let _avisouFalha = false;
   function persist() {
-    localStorage.setItem(DB_KEY, JSON.stringify(db));
+    const json = JSON.stringify(db);
+    if (_idbOk) {
+      // Grava em ordem (uma depois da outra) para a última versão sempre vencer.
+      _idbFila = _idbFila.then(() => idbPut(DB_KEY, json)).catch(e => {
+        console.error('Falha ao salvar no IndexedDB:', e);
+        if (!_avisouFalha && window.App && App.toast) { _avisouFalha = true; App.toast('Não foi possível salvar os dados neste navegador.', 'danger'); }
+      });
+    } else {
+      try { localStorage.setItem(DB_KEY, json); }
+      catch (e) {
+        console.error('Falha ao salvar no localStorage:', e);
+        if (!_avisouFalha && window.App && App.toast) { _avisouFalha = true; App.toast('Espaço do navegador cheio — os dados não foram salvos localmente.', 'danger'); }
+      }
+    }
     document.dispatchEvent(new CustomEvent('db:changed'));
   }
 
@@ -821,7 +885,7 @@ const Store = (() => {
   }
 
   return {
-    uid, load, persist, resetSeed,
+    uid, load, persist, resetSeed, pronto,
     exportarBackup, importarBackup, substituirDb,
     all, get, add, addSilent, update, remove, removerEmLote,
     ativoNome, ativoTag, weekToDate,

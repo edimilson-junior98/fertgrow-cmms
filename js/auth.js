@@ -233,4 +233,6 @@ function authRenderLogin() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', () => authIniciar());
+// Espera o banco terminar de carregar do IndexedDB (ver Store.pronto) antes de
+// desenhar qualquer tela ou ligar a sincronização.
+document.addEventListener('DOMContentLoaded', () => Store.pronto.finally(() => authIniciar()));
