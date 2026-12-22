@@ -21,7 +21,6 @@ let _parSelecionados = new Set();   // códigos marcados para solicitar
 let _parAbertos = new Set();        // códigos com a lista de equipamentos expandida
 let _parOrdem = { consolidado: null, detalhado: null };   // { col, dir: 1 | -1 } por visão
 let _parFiltrosCol = { consolidado: {}, detalhado: {} };  // filtro digitado em cada coluna
-let _parFiltroTimer = null;
 
 // Colunas filtráveis/ordenáveis. tipo 'num' aceita >x, >=x, <x, <=x, =x, a-b ou um número.
 function parColunas(modo, setorCols) {
@@ -86,17 +85,43 @@ function parAplicarColunas(itens, modo, setorCols) {
   }
   return itens;
 }
-function parTemFiltroCol() { return Object.values(_parFiltrosCol[_parModo] || {}).some(v => String(v).trim()); }
 // Cabeçalho ordenável + linha de filtros, para a visão atual.
 function parTh(k, label, alinhaDir, titulo) {
   const o = _parOrdem[_parModo];
-  const seta = o && o.col === k ? (o.dir === 1 ? ' ▲' : ' ▼') : '';
-  return `<th data-par-sort="${escapeHtml(k)}" style="cursor:pointer;user-select:none;white-space:nowrap;${alinhaDir ? 'text-align:right;' : ''}${seta ? 'color:var(--accent);' : ''}" title="${titulo ? escapeHtml(titulo) + ' — ' : ''}Clique para ordenar">${label}${seta}</th>`;
+  const ativo = o && o.col === k;
+  const icone = ativo ? (o.dir === 1 ? '↑' : '↓') : '▾';
+  return `<th style="white-space:nowrap;${alinhaDir ? 'text-align:right;' : ''}${ativo ? 'color:var(--accent);' : ''}"${titulo ? ` title="${escapeHtml(titulo)}"` : ''}>${label}<button type="button" class="par-sort-btn" data-par-sort="${escapeHtml(k)}" title="Classificar"
+    style="margin-left:6px;padding:0 5px;min-width:20px;height:18px;line-height:16px;font-size:11px;border-radius:4px;cursor:pointer;vertical-align:middle;
+    background:${ativo ? 'var(--accent)' : 'var(--surface-2)'};color:${ativo ? 'var(--bg, #0b0f14)' : 'var(--text-muted)'};border:1px solid ${ativo ? 'var(--accent)' : 'var(--border)'};">${icone}</button></th>`;
 }
-function parLinhaFiltros(cols, antes, depois) {
-  const f = _parFiltrosCol[_parModo] || {};
-  const est = 'width:100%;min-width:46px;box-sizing:border-box;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:4px 6px;color:var(--text);font-size:11.5px;font-weight:normal;text-transform:none;letter-spacing:0;';
-  return `<tr class="par-filtros">${'<th></th>'.repeat(antes)}${cols.map(c => `<th style="padding-top:0;"><input data-par-filtro="${escapeHtml(c.k)}" value="${escapeHtml(f[c.k] || '')}" placeholder="${c.t === 'num' ? '>, <, a-b' : 'filtrar…'}" title="${c.t === 'num' ? 'Ex.: >100 · <50 · >=10 · 10-20 · =0' : 'Contém o texto'}" style="${est}${String(f[c.k] || '').trim() ? 'border-color:var(--accent);' : ''}${c.t === 'num' ? 'text-align:right;' : ''}"></th>`).join('')}${'<th></th>'.repeat(depois)}</tr>`;
+// Menu "Classificar" igual ao Excel, aberto pela setinha do título da coluna.
+function parMenuClassificar(btn, aoMudar) {
+  document.getElementById('parSortMenu')?.remove();
+  const k = btn.dataset.parSort;
+  const col = parColunas(_parModo, []).find(c => c.k === k) || { t: k.startsWith('setor:') ? 'num' : 'txt' };
+  const num = col.t === 'num';
+  const o = _parOrdem[_parModo];
+  const menu = document.createElement('div');
+  menu.id = 'parSortMenu';
+  const r = btn.getBoundingClientRect();
+  menu.style.cssText = `position:fixed;z-index:9999;top:${r.bottom + 4}px;left:${Math.min(r.left, window.innerWidth - 250)}px;min-width:230px;background:var(--surface, #161b22);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);padding:4px;font-size:13px;`;
+  const item = (dir, texto, marcado) => `<div data-dir="${dir}" style="padding:8px 12px;border-radius:6px;cursor:pointer;display:flex;gap:8px;align-items:center;${marcado ? 'color:var(--accent);font-weight:600;' : ''}"
+    onmouseover="this.style.background='var(--surface-2)'" onmouseout="this.style.background=''">${texto}</div>`;
+  menu.innerHTML =
+    item(1, num ? '↑ Classificar do Menor para o Maior' : '↑ Classificar de A a Z', o && o.col === k && o.dir === 1) +
+    item(-1, num ? '↓ Classificar do Maior para o Menor' : '↓ Classificar de Z a A', o && o.col === k && o.dir === -1) +
+    (o ? `<div style="height:1px;background:var(--border);margin:4px 0;"></div>` + item(0, '✕ Limpar classificação', false) : '');
+  document.body.appendChild(menu);
+  menu.addEventListener('click', e => {
+    const el = e.target.closest('[data-dir]'); if (!el) return;
+    const dir = Number(el.dataset.dir);
+    _parOrdem[_parModo] = dir ? { col: k, dir } : null;
+    menu.remove(); aoMudar();
+  });
+  setTimeout(() => {
+    const fechar = e => { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', fechar); } };
+    document.addEventListener('mousedown', fechar);
+  });
 }
 
 // Lixeira local: toda exclusão guarda as linhas apagadas neste navegador para
@@ -310,7 +335,6 @@ function renderPaneParada() {
         <option value="">Todos os status</option>
         ${Object.keys(PAR_STATUS_BADGE).map(s => `<option ${_parStatus === s ? 'selected' : ''}>${s}</option>`).join('')}
       </select>
-      ${parTemFiltroCol() || _parOrdem[_parModo] ? `<button class="btn btn-sm" id="btnParLimparFiltros" title="Limpa os filtros e a ordenação das colunas">✕ Limpar filtros das colunas</button>` : ''}
       ${_parModo === 'consolidado' ? `<label class="flex" style="gap:6px;align-items:center;font-size:12.5px;cursor:pointer;">
         <input type="checkbox" id="parDescontar" ${_parDescontarSaldo ? 'checked' : ''}> Descontar saldo do estoque na sugestão
       </label>` : ''}
@@ -330,7 +354,6 @@ function renderPaneParada() {
           ${parTh('valorPendente', 'Valor a solicitar', true)}
           ${parTh('sc', 'SC')}${parTh('status', 'Status')}
         </tr>
-        ${parLinhaFiltros(parColunas('consolidado', setorCols), 1, 0)}
         </thead>
         <tbody>
           ${d.grupos.map(g => {
@@ -386,7 +409,6 @@ function renderPaneParada() {
           ${parTh('qtde', 'Qtde', true)}${parTh('unidade', 'UN')}${parTh('codigo', 'Código')}${parTh('descricao', 'Material')}
           ${parTh('valor', 'Valor Total', true)}${parTh('sc', 'SC')}${parTh('status', 'Status')}<th></th>
         </tr>
-        ${parLinhaFiltros(parColunas('detalhado', setorCols), 0, 1)}
         </thead>
         <tbody>
           ${d.linhasFiltradas.slice(0, PAR_LIMITE_DETALHADO).map(l => `
@@ -471,28 +493,7 @@ function ligarEventosParada() {
   document.querySelectorAll('[data-par-setor]').forEach(b => b.addEventListener('click', () => { _parSetor = b.dataset.parSetor; _parSelecionados.clear(); rerender(); }));
   document.querySelectorAll('[data-par-modo]').forEach(b => b.addEventListener('click', () => { _parModo = b.dataset.parModo; rerender(); }));
   document.getElementById('parStatus')?.addEventListener('change', e => { _parStatus = e.target.value; rerender(); });
-  document.querySelectorAll('[data-par-sort]').forEach(th => th.addEventListener('click', () => {
-    const k = th.dataset.parSort, o = _parOrdem[_parModo];
-    // 1º clique: menor → maior (texto A→Z); 2º: maior → menor; 3º: volta à ordem padrão
-    _parOrdem[_parModo] = !o || o.col !== k ? { col: k, dir: 1 } : o.dir === 1 ? { col: k, dir: -1 } : null;
-    rerender();
-  }));
-  document.querySelectorAll('[data-par-filtro]').forEach(inp => {
-    inp.addEventListener('click', e => e.stopPropagation());
-    inp.addEventListener('input', () => {
-      _parFiltrosCol[_parModo] = { ..._parFiltrosCol[_parModo], [inp.dataset.parFiltro]: inp.value };
-      clearTimeout(_parFiltroTimer);
-      const k = inp.dataset.parFiltro;
-      _parFiltroTimer = setTimeout(() => {
-        rerender();
-        const novo = document.querySelector(`[data-par-filtro="${CSS.escape(k)}"]`);
-        if (novo) { novo.focus(); novo.selectionStart = novo.selectionEnd = novo.value.length; }
-      }, 450);
-    });
-  });
-  document.getElementById('btnParLimparFiltros')?.addEventListener('click', () => {
-    _parFiltrosCol[_parModo] = {}; _parOrdem[_parModo] = null; rerender();
-  });
+  document.querySelectorAll('[data-par-sort]').forEach(btn => btn.addEventListener('click', e => { e.stopPropagation(); parMenuClassificar(btn, rerender); }));
   document.getElementById('parDescontar')?.addEventListener('change', e => { _parDescontarSaldo = e.target.checked; rerender(); });
   document.getElementById('parBusca')?.addEventListener('input', e => {
     _parBusca = e.target.value;
