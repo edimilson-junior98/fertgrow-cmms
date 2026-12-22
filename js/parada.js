@@ -19,6 +19,85 @@ let _parBuscaTimer = null;
 let _parDescontarSaldo = false;     // sugestão de compra desconta o saldo atual do Estoque
 let _parSelecionados = new Set();   // códigos marcados para solicitar
 let _parAbertos = new Set();        // códigos com a lista de equipamentos expandida
+let _parOrdem = { consolidado: null, detalhado: null };   // { col, dir: 1 | -1 } por visão
+let _parFiltrosCol = { consolidado: {}, detalhado: {} };  // filtro digitado em cada coluna
+let _parFiltroTimer = null;
+
+// Colunas filtráveis/ordenáveis. tipo 'num' aceita >x, >=x, <x, <=x, =x, a-b ou um número.
+function parColunas(modo, setorCols) {
+  if (modo === 'consolidado') return [
+    { k: 'codigo', t: 'txt', v: g => g.codigo },
+    { k: 'descricao', t: 'txt', v: g => g.descricao, extra: g => [...g.equipamentos].join(' ') },
+    { k: 'unidade', t: 'txt', v: g => g.unidade },
+    ...setorCols.map(s => ({ k: 'setor:' + s, t: 'num', v: g => g.porSetor[s] || 0 })),
+    { k: 'total', t: 'num', v: g => g.total },
+    { k: 'saldo', t: 'num', v: g => g.saldo },
+    { k: 'sugestao', t: 'num', v: g => g.sugestao },
+    { k: 'valorUnit', t: 'num', v: g => g.valorUnit || 0 },
+    { k: 'valorPendente', t: 'num', v: g => g.valorPendente },
+    { k: 'sc', t: 'txt', v: g => [...g.scs].join(', ') },
+    { k: 'status', t: 'txt', v: g => g.status },
+  ];
+  return [
+    { k: 'setor', t: 'txt', v: l => l.setor },
+    { k: 'equipamento', t: 'txt', v: l => l.equipamento },
+    { k: 'item', t: 'txt', v: l => l.item },
+    { k: 'tarefa', t: 'txt', v: l => l.tarefa || l.atividade },
+    { k: 'qtde', t: 'num', v: l => l.qtde },
+    { k: 'unidade', t: 'txt', v: l => l.unidade },
+    { k: 'codigo', t: 'txt', v: l => l.codigo },
+    { k: 'descricao', t: 'txt', v: l => l.descricao },
+    { k: 'valor', t: 'num', v: l => l.qtde * (l.valorUnit || 0) },
+    { k: 'sc', t: 'txt', v: l => l._sc },
+    { k: 'status', t: 'txt', v: l => l._status },
+  ];
+}
+function parNum(x) { const n = Number(String(x).trim().replace(/\./g, (m, i, str) => /,/.test(str) ? '' : m).replace(',', '.')); return isNaN(n) ? null : n; }
+function parTesteNumerico(expr) {
+  const e = String(expr).replace(/\s+/g, '');
+  if (!e) return null;
+  let m = e.match(/^(>=|<=|>|<|=)(.+)$/);
+  if (m) {
+    const n = parNum(m[2]); if (n === null) return () => false;
+    return { '>=': v => v >= n - 1e-9, '<=': v => v <= n + 1e-9, '>': v => v > n + 1e-9, '<': v => v < n - 1e-9, '=': v => Math.abs(v - n) < 1e-6 }[m[1]];
+  }
+  m = e.match(/^(-?[\d.,]+)(?:-|\.\.|a)(-?[\d.,]+)$/i);
+  if (m) { const a = parNum(m[1]), b = parNum(m[2]); if (a === null || b === null) return () => false; const lo = Math.min(a, b), hi = Math.max(a, b); return v => v >= lo - 1e-9 && v <= hi + 1e-9; }
+  const n = parNum(e); if (n === null) return () => false;
+  return v => Math.abs(v - n) < 1e-6;
+}
+function parAplicarColunas(itens, modo, setorCols) {
+  const cols = parColunas(modo, setorCols);
+  const filtros = _parFiltrosCol[modo] || {};
+  cols.forEach(c => {
+    const f = String(filtros[c.k] || '').trim();
+    if (!f) return;
+    if (c.t === 'num') { const teste = parTesteNumerico(f); if (teste) itens = itens.filter(x => teste(Number(c.v(x)) || 0)); }
+    else { const q = parNorm(f); itens = itens.filter(x => parNorm(c.v(x)).includes(q) || (c.extra && parNorm(c.extra(x)).includes(q))); }
+  });
+  const ord = _parOrdem[modo];
+  const col = ord && cols.find(c => c.k === ord.col);
+  if (col) {
+    itens = [...itens].sort((a, b) => {
+      const va = col.v(a), vb = col.v(b);
+      const r = col.t === 'num' ? (Number(va) || 0) - (Number(vb) || 0) : String(va || '').localeCompare(String(vb || ''), 'pt-BR', { numeric: true });
+      return r * ord.dir;
+    });
+  }
+  return itens;
+}
+function parTemFiltroCol() { return Object.values(_parFiltrosCol[_parModo] || {}).some(v => String(v).trim()); }
+// Cabeçalho ordenável + linha de filtros, para a visão atual.
+function parTh(k, label, alinhaDir, titulo) {
+  const o = _parOrdem[_parModo];
+  const seta = o && o.col === k ? (o.dir === 1 ? ' ▲' : ' ▼') : '';
+  return `<th data-par-sort="${escapeHtml(k)}" style="cursor:pointer;user-select:none;white-space:nowrap;${alinhaDir ? 'text-align:right;' : ''}${seta ? 'color:var(--accent);' : ''}" title="${titulo ? escapeHtml(titulo) + ' — ' : ''}Clique para ordenar">${label}${seta}</th>`;
+}
+function parLinhaFiltros(cols, antes, depois) {
+  const f = _parFiltrosCol[_parModo] || {};
+  const est = 'width:100%;min-width:46px;box-sizing:border-box;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:4px 6px;color:var(--text);font-size:11.5px;font-weight:normal;text-transform:none;letter-spacing:0;';
+  return `<tr class="par-filtros">${'<th></th>'.repeat(antes)}${cols.map(c => `<th style="padding-top:0;"><input data-par-filtro="${escapeHtml(c.k)}" value="${escapeHtml(f[c.k] || '')}" placeholder="${c.t === 'num' ? '>, <, a-b' : 'filtrar…'}" title="${c.t === 'num' ? 'Ex.: >100 · <50 · >=10 · 10-20 · =0' : 'Contém o texto'}" style="${est}${String(f[c.k] || '').trim() ? 'border-color:var(--accent);' : ''}${c.t === 'num' ? 'text-align:right;' : ''}"></th>`).join('')}${'<th></th>'.repeat(depois)}</tr>`;
+}
 
 // Lixeira local: toda exclusão guarda as linhas apagadas neste navegador para
 // poder desfazer (pilha das últimas exclusões). Não sincroniza — é só a rede de
@@ -139,6 +218,9 @@ function parDados() {
     linhasFiltradas = linhasFiltradas.filter(l => _parStatus === 'Parcial' ? porCodigo.get(l.codigo)?.status === 'Parcial' : l._status === _parStatus);
   }
   grupos.sort((a, b) => (b.status === 'Sem SC') - (a.status === 'Sem SC') || (b.pendente * (b.valorUnit || 0)) - (a.pendente * (a.valorUnit || 0)) || a.codigo.localeCompare(b.codigo));
+  const setorCols = _parSetor ? [_parSetor] : setores;
+  grupos = parAplicarColunas(grupos, 'consolidado', setorCols);
+  linhasFiltradas = parAplicarColunas(linhasFiltradas, 'detalhado', setorCols);
 
   const todosGrupos = [...porCodigo.values()];
   const kpi = {
@@ -228,6 +310,7 @@ function renderPaneParada() {
         <option value="">Todos os status</option>
         ${Object.keys(PAR_STATUS_BADGE).map(s => `<option ${_parStatus === s ? 'selected' : ''}>${s}</option>`).join('')}
       </select>
+      ${parTemFiltroCol() || _parOrdem[_parModo] ? `<button class="btn btn-sm" id="btnParLimparFiltros" title="Limpa os filtros e a ordenação das colunas">✕ Limpar filtros das colunas</button>` : ''}
       ${_parModo === 'consolidado' ? `<label class="flex" style="gap:6px;align-items:center;font-size:12.5px;cursor:pointer;">
         <input type="checkbox" id="parDescontar" ${_parDescontarSaldo ? 'checked' : ''}> Descontar saldo do estoque na sugestão
       </label>` : ''}
@@ -238,15 +321,17 @@ function renderPaneParada() {
       <table>
         <thead><tr>
           <th style="width:34px;"><input type="checkbox" id="parSelAll" ${codigosValidos.size && [...codigosValidos].every(c => _parSelecionados.has(c)) ? 'checked' : ''} title="Marcar todos com quantidade a solicitar"></th>
-          <th>Código</th><th>Material</th><th>UN</th>
-          ${setorCols.map(s => `<th style="text-align:right;">${escapeHtml(s)}</th>`).join('')}
-          <th style="text-align:right;">Total</th>
-          <th style="text-align:right;">Saldo Est.</th>
-          <th style="text-align:right;" title="Quantidade ainda sem SC${_parDescontarSaldo ? ', descontando o saldo em estoque' : ''} (arredondada para cima em unidades inteiras)">A solicitar</th>
-          <th style="text-align:right;">Valor Unit.</th>
-          <th style="text-align:right;">Valor a solicitar</th>
-          <th>SC</th><th>Status</th>
-        </tr></thead>
+          ${parTh('codigo', 'Código')}${parTh('descricao', 'Material', false, 'O filtro também procura no nome dos equipamentos')}${parTh('unidade', 'UN')}
+          ${setorCols.map(s => parTh('setor:' + s, escapeHtml(s), true)).join('')}
+          ${parTh('total', 'Total', true)}
+          ${parTh('saldo', 'Saldo Est.', true)}
+          ${parTh('sugestao', 'A solicitar', true, 'Quantidade ainda sem SC' + (_parDescontarSaldo ? ', descontando o saldo em estoque' : '') + ' (arredondada para cima em unidades inteiras)')}
+          ${parTh('valorUnit', 'Valor Unit.', true)}
+          ${parTh('valorPendente', 'Valor a solicitar', true)}
+          ${parTh('sc', 'SC')}${parTh('status', 'Status')}
+        </tr>
+        ${parLinhaFiltros(parColunas('consolidado', setorCols), 1, 0)}
+        </thead>
         <tbody>
           ${d.grupos.map(g => {
             const podeSel = g.sugestao > 0;
@@ -297,10 +382,12 @@ function renderPaneParada() {
     <div class="table-wrap">
       <table>
         <thead><tr>
-          <th>Setor</th><th>Equipamento</th><th>Item</th><th>Tarefa</th>
-          <th style="text-align:right;">Qtde</th><th>UN</th><th>Código</th><th>Material</th>
-          <th style="text-align:right;">Valor Total</th><th>SC</th><th>Status</th><th></th>
-        </tr></thead>
+          ${parTh('setor', 'Setor')}${parTh('equipamento', 'Equipamento')}${parTh('item', 'Item')}${parTh('tarefa', 'Tarefa')}
+          ${parTh('qtde', 'Qtde', true)}${parTh('unidade', 'UN')}${parTh('codigo', 'Código')}${parTh('descricao', 'Material')}
+          ${parTh('valor', 'Valor Total', true)}${parTh('sc', 'SC')}${parTh('status', 'Status')}<th></th>
+        </tr>
+        ${parLinhaFiltros(parColunas('detalhado', setorCols), 0, 1)}
+        </thead>
         <tbody>
           ${d.linhasFiltradas.slice(0, PAR_LIMITE_DETALHADO).map(l => `
             <tr>
@@ -384,6 +471,28 @@ function ligarEventosParada() {
   document.querySelectorAll('[data-par-setor]').forEach(b => b.addEventListener('click', () => { _parSetor = b.dataset.parSetor; _parSelecionados.clear(); rerender(); }));
   document.querySelectorAll('[data-par-modo]').forEach(b => b.addEventListener('click', () => { _parModo = b.dataset.parModo; rerender(); }));
   document.getElementById('parStatus')?.addEventListener('change', e => { _parStatus = e.target.value; rerender(); });
+  document.querySelectorAll('[data-par-sort]').forEach(th => th.addEventListener('click', () => {
+    const k = th.dataset.parSort, o = _parOrdem[_parModo];
+    // 1º clique: menor → maior (texto A→Z); 2º: maior → menor; 3º: volta à ordem padrão
+    _parOrdem[_parModo] = !o || o.col !== k ? { col: k, dir: 1 } : o.dir === 1 ? { col: k, dir: -1 } : null;
+    rerender();
+  }));
+  document.querySelectorAll('[data-par-filtro]').forEach(inp => {
+    inp.addEventListener('click', e => e.stopPropagation());
+    inp.addEventListener('input', () => {
+      _parFiltrosCol[_parModo] = { ..._parFiltrosCol[_parModo], [inp.dataset.parFiltro]: inp.value };
+      clearTimeout(_parFiltroTimer);
+      const k = inp.dataset.parFiltro;
+      _parFiltroTimer = setTimeout(() => {
+        rerender();
+        const novo = document.querySelector(`[data-par-filtro="${CSS.escape(k)}"]`);
+        if (novo) { novo.focus(); novo.selectionStart = novo.selectionEnd = novo.value.length; }
+      }, 450);
+    });
+  });
+  document.getElementById('btnParLimparFiltros')?.addEventListener('click', () => {
+    _parFiltrosCol[_parModo] = {}; _parOrdem[_parModo] = null; rerender();
+  });
   document.getElementById('parDescontar')?.addEventListener('change', e => { _parDescontarSaldo = e.target.checked; rerender(); });
   document.getElementById('parBusca')?.addEventListener('input', e => {
     _parBusca = e.target.value;
@@ -771,10 +880,10 @@ function abrirRelatorioParada() {
 // Monta os dados do relatório com os filtros escolhidos (independe dos filtros da tela).
 function parDadosRelatorio(o) {
   o = o || {};
-  const salvo = [_parSetor, _parBusca, _parStatus];
-  _parSetor = o.setor || ''; _parBusca = ''; _parStatus = '';
+  const salvo = [_parSetor, _parBusca, _parStatus, _parFiltrosCol, _parOrdem];
+  _parSetor = o.setor || ''; _parBusca = ''; _parStatus = ''; _parFiltrosCol = { consolidado: {}, detalhado: {} }; _parOrdem = { consolidado: null, detalhado: null };
   const d = parDados();
-  [_parSetor, _parBusca, _parStatus] = salvo;
+  [_parSetor, _parBusca, _parStatus, _parFiltrosCol, _parOrdem] = salvo;
   const idx = parIndiceAtivos(), vinc = parVinculos();
   const okStatus = l => !o.status || (o.status === 'pendente' ? l._status === 'Sem SC' : l._status !== 'Sem SC');
   const linhas = d.linhasFiltradas
