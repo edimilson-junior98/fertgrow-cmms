@@ -1237,6 +1237,9 @@ function abrirPlanoParadaAtivo(ativoId, opts = {}) {
 }
 
 // ------------------------------------------- Modal: plano de uma pasta inteira
+// Filtros do "Plano da Parada" (ficam lembrados ao voltar de um equipamento).
+let _ppSetor = '';
+let _ppSoComMaterial = false;
 function abrirPlanoParadaPasta(pastaId) {
   const pasta = pastaId ? Store.get('pastas', pastaId) : null;
   const descendentesPasta = (id) => {
@@ -1253,17 +1256,23 @@ function abrirPlanoParadaPasta(pastaId) {
 
   function desenhar() {
     const pastasIds = pasta ? descendentesPasta(pasta.id) : null;
-    const ativos = Store.all('ativos').filter(a => !pastasIds || pastasIds.has(a.pastaId));
-    const setoresPasta = new Set(ativos.map(parSetorDoAtivo));
+    const ativosPasta = Store.all('ativos').filter(a => !pastasIds || pastasIds.has(a.pastaId));
     const { porAtivo, soltas } = parLinhasPorAtivo();
     const linhasDe = id => porAtivo.get(id) || [];
-    const comMat = ativos.filter(a => linhasDe(a.id).length).length;
-    const totalItens = ativos.reduce((s, a) => s + linhasDe(a.id).length, 0);
-    const totalValor = ativos.reduce((s, a) => s + linhasDe(a.id).reduce((t, l) => t + l.qtde * (l.valorUnit || 0), 0), 0);
+    const ordSetor = (x, y) => (/^P\d/.test(x) ? 0 : 1) - (/^P\d/.test(y) ? 0 : 1) || x.localeCompare(y, 'pt-BR', { numeric: true });
+    const setoresDisp = [...new Set(ativosPasta.map(parSetorDoAtivo))].filter(Boolean).sort(ordSetor);
+    if (_ppSetor && !setoresDisp.includes(_ppSetor)) _ppSetor = '';
+    const ativosSetor = ativosPasta.filter(a => !_ppSetor || parSetorDoAtivo(a) === _ppSetor);
+    const ativos = ativosSetor.filter(a => !_ppSoComMaterial || linhasDe(a.id).length);
+    const setoresPasta = new Set(ativosSetor.map(parSetorDoAtivo));
+    const nComMatSetor = s => ativosPasta.filter(a => parSetorDoAtivo(a) === s && linhasDe(a.id).length).length;
+    const comMat = ativosSetor.filter(a => linhasDe(a.id).length).length;
+    const totalItens = ativosSetor.reduce((s, a) => s + linhasDe(a.id).length, 0);
+    const totalValor = ativosSetor.reduce((s, a) => s + linhasDe(a.id).reduce((t, l) => t + l.qtde * (l.valorUnit || 0), 0), 0);
 
     // Nomes da planilha sem vínculo, só dos setores desta pasta.
     const gruposSoltos = new Map();
-    soltas.filter(l => !pasta || setoresPasta.has(l.setor)).forEach(l => {
+    soltas.filter(l => (!pasta && !_ppSetor) || setoresPasta.has(l.setor)).forEach(l => {
       const k = parChaveEquip(l.setor, l.equipamento);
       if (!gruposSoltos.has(k)) gruposSoltos.set(k, { chave: k, setor: l.setor, equipamento: l.equipamento || '(sem equipamento)', n: 0 });
       gruposSoltos.get(k).n++;
@@ -1272,9 +1281,19 @@ function abrirPlanoParadaPasta(pastaId) {
     const candidatosDoSetor = s => Store.all('ativos').filter(a => parSetorDoAtivo(a) === s).sort((x, y) => String(x.nome).localeCompare(String(y.nome), 'pt-BR', { numeric: true }));
     const ativosOrd = [...ativos].sort((x, y) => (linhasDe(y.id).length > 0) - (linhasDe(x.id).length > 0) || parSetorDoAtivo(x).localeCompare(parSetorDoAtivo(y)) || String(x.tag).localeCompare(String(y.tag), 'pt-BR', { numeric: true }));
 
+    const chip = (val, label) => `<button type="button" class="btn btn-sm ${_ppSetor === val ? 'btn-primary' : ''}" data-pp-setor="${escapeHtml(val)}">${label}</button>`;
     body.innerHTML = `
+      <div class="flex" style="gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+        <div class="flex" style="gap:4px;flex-wrap:wrap;">
+          ${chip('', 'Todos os setores')}
+          ${setoresDisp.map(x => chip(x, `${escapeHtml(x)}${nComMatSetor(x) ? ` <span style="opacity:.7;font-weight:normal;">(${nComMatSetor(x)})</span>` : ''}`)).join('')}
+        </div>
+        <label class="flex" style="gap:6px;align-items:center;font-size:12.5px;cursor:pointer;margin-left:auto;">
+          <input type="checkbox" id="ppSoComMat" ${_ppSoComMaterial ? 'checked' : ''}> Só equipamentos com material
+        </label>
+      </div>
       <div class="grid grid-4" style="margin-bottom:14px;">
-        <div class="kpi-card"><div class="kpi-label">Equipamentos</div><div class="kpi-value" style="font-size:22px;">${ativos.length}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Equipamentos</div><div class="kpi-value" style="font-size:22px;">${ativosSetor.length}</div></div>
         <div class="kpi-card"><div class="kpi-label">Com material</div><div class="kpi-value" style="font-size:22px;color:var(--success);">${comMat}</div></div>
         <div class="kpi-card"><div class="kpi-label">Materiais</div><div class="kpi-value" style="font-size:22px;">${totalItens}</div></div>
         <div class="kpi-card"><div class="kpi-label">Valor</div><div class="kpi-value" style="font-size:18px;">${App.fmtMoney(totalValor)}</div></div>
@@ -1314,7 +1333,7 @@ function abrirPlanoParadaPasta(pastaId) {
               <td style="text-align:right;">${ls.length ? `<span class="badge badge-accent">${ls.length}</span>` : '<span class="text-muted">—</span>'}</td>
               <td style="text-align:right;">${v ? App.fmtMoney(v) : '—'}</td>
               <td><button class="btn btn-sm ${ls.length ? '' : 'btn-primary'}" data-pp-ativo="${a.id}">${Icon(ls.length ? 'eye' : 'plus', 13)} ${ls.length ? 'Ver / editar' : 'Planejar'}</button></td>
-            </tr>`; }).join('') || `<tr><td colspan="6"><div class="empty">${Icon('box', 26)}<span>Nenhum ativo nesta pasta.</span></div></td></tr>`}</tbody>
+            </tr>`; }).join('') || `<tr><td colspan="6"><div class="empty">${Icon('box', 26)}<span>${_ppSoComMaterial ? 'Nenhum equipamento com material neste filtro.' : 'Nenhum ativo neste filtro.'}</span></div></td></tr>`}</tbody>
         </table>
       </div>`;
     renderIcons(body);
@@ -1339,6 +1358,8 @@ function abrirPlanoParadaPasta(pastaId) {
       App.toast(`${pares.length} equipamento(s) vinculado(s).`, 'success');
       desenhar();
     });
+    body.querySelectorAll('[data-pp-setor]').forEach(b => b.addEventListener('click', () => { _ppSetor = b.dataset.ppSetor; desenhar(); }));
+    body.querySelector('#ppSoComMat')?.addEventListener('change', e => { _ppSoComMaterial = e.target.checked; desenhar(); });
     body.querySelectorAll('[data-pp-ativo]').forEach(b => b.addEventListener('click', () => abrirPlanoParadaAtivo(b.dataset.ppAtivo, { voltar: pastaId || 'raiz' })));
   }
   desenhar();
