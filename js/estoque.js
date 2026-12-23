@@ -1243,11 +1243,6 @@ function construirCorpoHtmlParada(itens, meta, saudacao) {
       <p style="margin:0 0 8px;">Encaminho a lista de materiais necessários para a <strong>${tit}</strong>. Solicito, por gentileza, a abertura da solicitação de compra dos itens abaixo.</p>
       ${ref ? `<p style="margin:0 0 8px;">${ref}</p>` : ''}
     </div>
-    ${desconta ? `<div style="background:#F6F8F4;border-left:4px solid #005428;padding:8px 12px;margin-bottom:14px;font-size:13px;">
-      <strong>Como a quantidade foi calculada:</strong> já descontamos o que existe em estoque, <strong>preservando o estoque mínimo</strong> de cada item.<br>
-      <strong>A comprar = Necessidade da parada − (Saldo em estoque − Estoque mínimo)</strong><br>
-      <span style="color:#555;">O saldo que está abaixo do mínimo não é usado na parada — ele continua reservado para a operação.</span>
-    </div>` : ''}
     <table style="border-collapse:collapse;font-family:${FONTE_EMAIL};font-size:13px;width:100%;">
       <thead><tr style="background:#005428;color:#ffffff;">
         <th style="${th}">CÓDIGO</th><th style="${th}">MATERIAL</th><th style="${th}">UN</th>
@@ -1277,8 +1272,6 @@ function montarCorpoEmailParada(itens, meta, copiado, saudacao) {
     'Prezados,', `${saudacao}.`, '',
     `Encaminho a lista de materiais necessários para a ${meta.parada.titulo}. Solicito, por gentileza, a abertura da solicitação de compra dos itens abaixo.`,
     ...paradaReferenciaMeta(meta).map(([k, v]) => `${k}: ${v}`), '',
-    ...(desconta ? ['Como a quantidade foi calculada: já descontamos o que existe em estoque, preservando o estoque mínimo de cada item.',
-      'A comprar = Necessidade da parada - (Saldo em estoque - Estoque mínimo)', ''] : []),
     tabela, '',
     `Total: ${itens.length} ${itens.length > 1 ? 'itens' : 'item'}.`,
     ...(copiado ? ['', '(O e-mail formatado foi copiado para a área de transferência — cole aqui com Ctrl+V no lugar deste texto simples.)'] : []),
