@@ -31,6 +31,7 @@ function parColunas(modo, setorCols) {
     ...setorCols.map(s => ({ k: 'setor:' + s, t: 'num', v: g => g.porSetor[s] || 0 })),
     { k: 'total', t: 'num', v: g => g.total },
     { k: 'saldo', t: 'num', v: g => g.saldo },
+    { k: 'minimo', t: 'num', v: g => g.minimo },
     { k: 'sugestao', t: 'num', v: g => g.sugestao },
     { k: 'valorUnit', t: 'num', v: g => g.valorUnit || 0 },
     { k: 'valorPendente', t: 'num', v: g => g.valorPendente },
@@ -227,6 +228,8 @@ function parDados() {
     .map(l => ({ ...l, _sc: parSCdaLinha(l, scMap), _status: parStatusLinha(l, scMap) }));
 
   const saldo = parSaldoPorCodigo();
+  // Estoque mínimo cadastrado na aba Estoque Mínimo (por código).
+  const minimos = new Map(Store.all('estoqueMinimo').map(i => [String(i.codigo).trim().toUpperCase(), Number(i.minimo) || 0]));
   const porCodigo = new Map();
   linhas.forEach(l => {
     let g = porCodigo.get(l.codigo);
@@ -246,6 +249,7 @@ function parDados() {
   });
   porCodigo.forEach(g => {
     g.saldo = saldo.get(g.codigo) || 0;
+    g.minimo = minimos.get(String(g.codigo).trim().toUpperCase()) || 0;
     const base = _parDescontarSaldo ? Math.max(0, g.pendente - g.saldo) : g.pendente;
     g.sugestaoCalc = base > 0 ? parArred(base, g.unidade) : 0;
     const aj = parAjustes()[parChaveAjuste(g.codigo)];
@@ -373,8 +377,9 @@ function renderPaneParada() {
           <th style="width:34px;"><input type="checkbox" id="parSelAll" ${codigosValidos.size && [...codigosValidos].every(c => _parSelecionados.has(c)) ? 'checked' : ''} title="Marcar todos com quantidade a solicitar"></th>
           ${parTh('codigo', 'Código')}${parTh('descricao', 'Material', false, 'O filtro também procura no nome dos equipamentos')}${parTh('unidade', 'UN')}
           ${setorCols.map(s => parTh('setor:' + s, escapeHtml(s), true)).join('')}
-          ${parTh('total', 'Total', true)}
+          ${parTh('total', 'Necessidade', true, 'Soma da quantidade necessária na parada (todos os setores visíveis)')}
           ${parTh('saldo', 'Saldo Est.', true)}
+          ${parTh('minimo', 'Mínimo', true, 'Estoque mínimo do item (aba Estoque Mínimo)')}
           ${parTh('sugestao', 'A solicitar', true, 'Quantidade ainda sem SC' + (_parDescontarSaldo ? ', descontando o saldo em estoque' : '') + ' (arredondada para cima em unidades inteiras)')}
           ${parTh('valorUnit', 'Valor Unit.', true)}
           ${parTh('valorPendente', 'Valor a solicitar', true)}
@@ -385,7 +390,7 @@ function renderPaneParada() {
           ${d.grupos.map(g => {
             const podeSel = g.sugestao > 0;
             const aberto = _parAbertos.has(g.codigo);
-            const nCols = setorCols.length + 11;
+            const nCols = setorCols.length + 12;
             const sel = _parSelecionados.has(g.codigo);
             return `
             <tr class="${sel ? 'row-selected' : ''}">
@@ -398,6 +403,7 @@ function renderPaneParada() {
               ${setorCols.map(s => `<td style="text-align:right;">${g.porSetor[s] ? parFmtQtd(g.porSetor[s]) : '<span class="text-muted">—</span>'}</td>`).join('')}
               <td style="text-align:right;"><strong>${parFmtQtd(g.total)}</strong></td>
               <td style="text-align:right;">${g.saldo > 0 ? `<span class="badge badge-success">${parFmtQtd(g.saldo)}</span>` : '<span class="text-muted">0</span>'}</td>
+              <td style="text-align:right;">${g.minimo ? `<span title="Estoque mínimo — saldo ${g.saldo < g.minimo ? 'ABAIXO' : 'acima'} do mínimo" style="color:var(--${g.saldo < g.minimo ? 'danger' : 'text'});">${parFmtQtd(g.minimo)}</span>` : '<span class="text-muted">—</span>'}</td>
               <td style="text-align:right;white-space:nowrap;">
                 <input type="number" min="0" step="any" class="par-qtd-input" data-par-qtd="${escapeHtml(g.codigo)}" value="${g.sugestao || ''}" placeholder="0"
                   title="Quantidade a pedir — pode alterar. Calculado: ${parFmtQtd(g.sugestaoCalc)}"
@@ -424,7 +430,7 @@ function renderPaneParada() {
                     <td style="white-space:nowrap;">${l.manual ? '<span class="badge badge-accent" title="Adicionado manualmente" style="margin-right:4px;">manual</span>' : ''}<button class="btn btn-sm" data-par-edit="${l.id}" title="Editar">${Icon('edit', 12)}</button> <button class="btn btn-sm btn-danger" data-par-del="${l.id}" title="Excluir linha">${Icon('trash', 12)}</button></td>
                   </tr>`).join('')}</tbody>
               </table></td></tr>` : ''}`;
-          }).join('') || `<tr><td colspan="${setorCols.length + 11}"><div class="empty">${Icon('search', 26)}<span>Nenhum material corresponde aos filtros.</span></div></td></tr>`}
+          }).join('') || `<tr><td colspan="${setorCols.length + 12}"><div class="empty">${Icon('search', 26)}<span>Nenhum material corresponde aos filtros.</span></div></td></tr>`}
         </tbody>
       </table>
     </div>` : `
@@ -976,7 +982,7 @@ function exportarParadaExcel(o) {
     const x = { 'Código': g.codigo, 'Material': g.descricao, 'UN': g.unidade };
     setoresCols.forEach(s => { x[s] = g.porSetor[s] || 0; });
     Object.assign(x, {
-      'Total': din(g.total), 'Saldo Estoque': g.saldo, 'A solicitar': g.sugestao,
+      'Necessidade': din(g.total), 'Saldo Estoque': g.saldo, 'Mínimo': g.minimo || '', 'A solicitar': g.sugestao,
       'Valor Unit.': g.valorUnit, 'Valor Total': din(g.valorTotal), 'Valor a solicitar': din(g.valorPendente),
       'Equipamentos': [...g.equipamentos].join('; '), 'SC': [...g.scs].join(', '), 'Status': g.status,
     });
@@ -987,7 +993,7 @@ function exportarParadaExcel(o) {
   XLSX.utils.book_append_sheet(wb, folha(resumo, [16, 13, 8, 9, 14, 18, 13, 13, 14, 30]), 'Resumo por Planta');
   XLSX.utils.book_append_sheet(wb, folha(porEquip, [14, 40, 14, 16, 9, 14, 18, 13, 13, 14, 30]), 'Por Equipamento');
   XLSX.utils.book_append_sheet(wb, folha(detalhado, [14, 36, 14, 8, 30, 30, 12, 44, 8, 6, 11, 12, 12, 11, 9]), 'Materiais por Equipamento');
-  XLSX.utils.book_append_sheet(wb, folha(consolidado, [12, 44, 6, ...setoresCols.map(() => 8), 9, 12, 11, 11, 12, 15, 50, 14, 11]), 'Consolidado por Código');
+  XLSX.utils.book_append_sheet(wb, folha(consolidado, [12, 44, 6, ...setoresCols.map(() => 8), 11, 12, 9, 11, 11, 12, 15, 50, 14, 11]), 'Consolidado por Código');
   const sufixo = [o.setor, o.status].filter(Boolean).join('-');
   XLSX.writeFile(wb, `relatorio-parada${sufixo ? '-' + sufixo : ''}-${new Date().toISOString().slice(0, 10)}.xlsx`);
   App.toast('Relatório Excel gerado.', 'success');
