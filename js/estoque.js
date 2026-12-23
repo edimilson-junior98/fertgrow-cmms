@@ -736,6 +736,7 @@ function abrirModalSolicitacaoCompra(ids, opts = {}) {
     linhasPreparadas = null, // linhas já montadas (ex.: aba Parada) em vez de buscar pelos ids na coleção
     tipoInicial = '',
     aoRegistrar = null,      // (solicitacaoSalva, idsProcessados) — chamado depois de gravar a solicitação
+    emailParada = null,      // { titulo, descontaSaldo } — e-mail exclusivo da Parada (aba Parada de Manutenção)
   } = opts;
   const linhas = linhasPreparadas ? linhasPreparadas.map(l => ({ ...l })) : [...new Set(ids)].map(id => Store.get(colecao, id)).filter(Boolean)
     .map(it => ({ id: it.id, codigo: it.codigo, descricao: it.descricao, unidade: (it.unidade || 'un').toUpperCase(), qtde: '' }));
@@ -755,6 +756,11 @@ function abrirModalSolicitacaoCompra(ids, opts = {}) {
   body.innerHTML = `
     <p class="text-muted" style="font-size:12.5px;margin:0 0 14px;">Confira os itens e informe a quantidade solicitada de cada um. Ao confirmar, o Outlook abre direto com a solicitação — e o e-mail inteiro, já formatado, vai para a área de transferência: é só colar (Ctrl+V) dentro do corpo do e-mail.</p>
 
+    ${emailParada ? `
+    <div class="form-grid" style="margin-bottom:14px;">
+      <div class="field field-span-2"><label>Referência da parada (vai no assunto e no e-mail)</label>
+        <input id="scParadaTitulo" value="${escapeHtml(emailParada.titulo)}"></div>
+    </div>` : ''}
     <div class="form-grid" style="margin-bottom:14px;">
       <div class="field"><label>Tipo de Solicitação</label>
         <select id="scTipo">${TIPOS_SC.map(t => `<option value="${t}">${t}</option>`).join('')}<option value="__outro__">Outro (digitar manualmente)</option></select>
@@ -852,8 +858,12 @@ function abrirModalSolicitacaoCompra(ids, opts = {}) {
     const proposta = ccContaObrigatoria ? document.getElementById('scProposta').value.trim() : '';
     const descricaoServico = ccContaObrigatoria ? capitalizarFrase(document.getElementById('scDescricaoServico').value.trim()) : '';
     const contaContabilId = ccContaObrigatoria ? (contaSelecionadaCatalogo()?.id || '') : '';
+    const parada = emailParada && tipoSel === 'Parada de Manutenção'
+      ? { titulo: (document.getElementById('scParadaTitulo')?.value || '').trim() || emailParada.titulo, descontaSaldo: emailParada.descontaSaldo }
+      : null;
     if (tipoSel === 'Parada de Manutenção' || (ccContaObrigatoria && tipoSel !== 'Projeto')) {
       return {
+        parada,
         tipo, numeroSC, proposta, descricaoServico, contaContabilId,
         centroCusto: document.getElementById('scCentroCusto').value.trim(),
         conta: contaTexto(),
@@ -943,6 +953,11 @@ function abrirModalSolicitacaoCompra(ids, opts = {}) {
     renderPreview();
   });
   document.getElementById('scTipoOutro').addEventListener('input', renderPreview);
+  document.getElementById('scParadaTitulo')?.addEventListener('input', renderPreview);
+  document.getElementById('scParadaTitulo')?.addEventListener('change', e => {
+    const v = e.target.value.trim();
+    if (v) Store.config = { ...Store.config, paradaTitulo: v }; // lembra a referência para os próximos e-mails
+  });
   document.getElementById('scProjetoSel').addEventListener('change', (e) => {
     preencherCamposProjeto(e.target.value);
     renderPreview();
@@ -1057,7 +1072,9 @@ function abrirModalSolicitacaoCompra(ids, opts = {}) {
     const prefixoAssunto = colecao === 'servicos' ? 'Solicitação de Compra' : assuntoPrefixo(meta.tipo);
     const scPrefixo = meta.numeroSC ? `SC nº ${meta.numeroSC} — ` : '';
     const referenciaAssunto = meta.descricaoServico || meta.tipo;
-    const assunto = `${scPrefixo}${prefixoAssunto} — ${referenciaAssunto}${validas.length > 1 ? ` (${validas.length} itens)` : ` — ${validas[0].codigo}`}`;
+    const assunto = meta.parada
+      ? `${scPrefixo}Solicitação de Compra — ${meta.parada.titulo} (${validas.length} ${validas.length > 1 ? 'itens' : 'item'})`
+      : `${scPrefixo}${prefixoAssunto} — ${referenciaAssunto}${validas.length > 1 ? ` (${validas.length} itens)` : ` — ${validas[0].codigo}`}`;
     const nomeSolicitante = (typeof AuthProfile !== 'undefined' && AuthProfile && AuthProfile.nome) ? AuthProfile.nome : '';
 
     const html = construirCorpoHtmlSolicitacao(validas, meta, rotuloPlural);
@@ -1078,7 +1095,7 @@ function abrirModalSolicitacaoCompra(ids, opts = {}) {
       conta: meta.conta,
       codigoValor: meta.codigoValor,
       proposta: meta.proposta || '',
-      descricaoServico: meta.descricaoServico || '',
+      descricaoServico: meta.descricaoServico || (meta.parada ? meta.parada.titulo : ''),
       contaContabilId: meta.contaContabilId || '',
       solicitante: nomeSolicitante,
       itens: validas.map(l => ({ codigo: l.codigo, descricao: l.descricao, unidade: l.unidade, qtde: Number(l.qtde) })),
@@ -1098,6 +1115,7 @@ function abrirModalSolicitacaoCompra(ids, opts = {}) {
 // conteúdo inicial da janela do Outlook, para ser substituído pelo Ctrl+V.
 function montarCorpoEmailSolicitacao(itens, meta, copiado, rotuloPlural = 'materiais') {
   const saudacao = saudacaoPorHorario();
+  if (meta.parada) return montarCorpoEmailParada(itens, meta, copiado, saudacao);
 
   const cabecalho = ['QTDE', 'UN', 'CÓDIGO', rotuloPlural.toUpperCase()];
   const linhasDados = itens.map(it => [String(Number(it.qtde)), it.unidade, it.codigo, it.descricao]);
@@ -1156,6 +1174,7 @@ function assuntoPrefixo(tipo) {
 // transferência, para os dois ficarem sempre iguais.
 function construirCorpoHtmlSolicitacao(itens, meta, rotuloPlural = 'materiais') {
   const saudacao = saudacaoPorHorario();
+  if (meta.parada) return construirCorpoHtmlParada(itens, meta, saudacao);
 
   let infoTipo = `<p style="margin:0 0 4px;"><strong>Tipo de solicitação:</strong> ${escapeHtml(meta.tipo)}</p>`;
   if (meta.numeroSC) infoTipo += `<p style="margin:0 0 4px;"><strong>SC nº:</strong> ${escapeHtml(meta.numeroSC)}</p>`;
@@ -1183,6 +1202,87 @@ function construirCorpoHtmlSolicitacao(itens, meta, rotuloPlural = 'materiais') 
     ${construirHtmlTabelaSolicitacao(itens, rotuloPlural)}
     ${assinatura}
   </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// E-mail EXCLUSIVO da Parada de Manutenção: deixa explícito como a quantidade
+// foi calculada — Necessidade da parada − (Saldo em estoque − Estoque mínimo).
+function paradaFmtQ(v) { return (Math.round((Number(v) || 0) * 100) / 100).toLocaleString('pt-BR'); }
+function paradaReferenciaMeta(meta) {
+  const partes = [];
+  if (meta.numeroSC) partes.push(['SC nº', meta.numeroSC]);
+  if (meta.centroCusto) partes.push(['Centro de Custo', meta.centroCusto]);
+  if (meta.conta) partes.push(['Conta', meta.conta]);
+  return partes;
+}
+function construirCorpoHtmlParada(itens, meta, saudacao) {
+  const tit = escapeHtml(meta.parada.titulo);
+  const desconta = meta.parada.descontaSaldo;
+  const td = 'padding:7px 10px;border:1px solid #DFE3EA;';
+  const linhas = itens.map((it, i) => {
+    const ajustada = desconta && Math.abs((Number(it.qtde) || 0) - Math.max(0, (it.necessidade || 0) - (it.disponivel || 0))) > 0.0001;
+    return `<tr style="background:${i % 2 ? '#F1F3F7' : '#FFFFFF'};">
+      <td style="${td}font-family:'Courier New',monospace;">${escapeHtml(it.codigo)}</td>
+      <td style="${td}">${escapeHtml(it.descricao)}</td>
+      <td style="${td}text-align:center;">${escapeHtml(it.unidade)}</td>
+      <td style="${td}text-align:right;">${paradaFmtQ(it.necessidade)}</td>
+      ${desconta ? `<td style="${td}text-align:right;">${paradaFmtQ(it.saldo)}</td>
+      <td style="${td}text-align:right;">${it.minimo ? paradaFmtQ(it.minimo) : '—'}</td>
+      <td style="${td}text-align:right;">${paradaFmtQ(it.disponivel)}</td>` : ''}
+      <td style="${td}text-align:right;font-weight:bold;background:#E8F1EA;">${paradaFmtQ(it.qtde)}${ajustada ? '<sup style="color:#B54708;">*</sup>' : ''}</td>
+    </tr>`;
+  }).join('');
+  const temAjuste = desconta && itens.some(it => Math.abs((Number(it.qtde) || 0) - Math.max(0, (it.necessidade || 0) - (it.disponivel || 0))) > 0.0001);
+  const th = 'padding:8px 10px;border:1px solid #005428;background:#005428;color:#ffffff;font-weight:bold;text-transform:none;letter-spacing:0;';
+  const ref = paradaReferenciaMeta(meta).map(([k, v]) => `<strong>${k}:</strong> ${escapeHtml(v)}`).join(' &nbsp;&nbsp; ');
+  const nomeSolicitante = (typeof AuthProfile !== 'undefined' && AuthProfile && AuthProfile.nome) ? AuthProfile.nome : '';
+  return `<div style="font-family:${FONTE_EMAIL};font-size:14px;color:#222222;line-height:1.5;">
+    <div style="background:#005428;color:#ffffff;padding:10px 14px;border-radius:6px 6px 0 0;font-size:16px;font-weight:bold;">${tit} — Solicitação de Compra de Materiais</div>
+    <div style="border:1px solid #DFE3EA;border-top:0;padding:4px 14px 2px;margin-bottom:14px;border-radius:0 0 6px 6px;">
+      <p style="margin:8px 0 4px;">Prezados,<br>${saudacao}.</p>
+      <p style="margin:0 0 8px;">Encaminho a lista de materiais necessários para a <strong>${tit}</strong>. Solicito, por gentileza, a abertura da solicitação de compra dos itens abaixo.</p>
+      ${ref ? `<p style="margin:0 0 8px;">${ref}</p>` : ''}
+    </div>
+    ${desconta ? `<div style="background:#F6F8F4;border-left:4px solid #005428;padding:8px 12px;margin-bottom:14px;font-size:13px;">
+      <strong>Como a quantidade foi calculada:</strong> já descontamos o que existe em estoque, <strong>preservando o estoque mínimo</strong> de cada item.<br>
+      <strong>A comprar = Necessidade da parada − (Saldo em estoque − Estoque mínimo)</strong><br>
+      <span style="color:#555;">O saldo que está abaixo do mínimo não é usado na parada — ele continua reservado para a operação.</span>
+    </div>` : ''}
+    <table style="border-collapse:collapse;font-family:${FONTE_EMAIL};font-size:13px;width:100%;">
+      <thead><tr style="background:#005428;color:#ffffff;">
+        <th style="${th}">CÓDIGO</th><th style="${th}">MATERIAL</th><th style="${th}">UN</th>
+        <th style="${th}">NECESSIDADE<br>DA PARADA</th>
+        ${desconta ? `<th style="${th}">SALDO EM<br>ESTOQUE</th><th style="${th}">ESTOQUE<br>MÍNIMO</th><th style="${th}">DISPONÍVEL<br>P/ PARADA</th>` : ''}
+        <th style="${th}">QTDE A<br>COMPRAR</th>
+      </tr></thead>
+      <tbody>${linhas}</tbody>
+    </table>
+    ${temAjuste ? '<p style="font-size:12px;color:#B54708;margin:6px 0 0;">* Quantidade ajustada manualmente pelo PCM.</p>' : ''}
+    <p style="margin-top:16px;">Total: <strong>${itens.length} ${itens.length > 1 ? 'itens' : 'item'}</strong>.</p>
+    ${nomeSolicitante ? `<p style="margin-top:16px;">Atenciosamente,<br>${escapeHtml(nomeSolicitante)}</p>` : ''}
+  </div>`;
+}
+function montarCorpoEmailParada(itens, meta, copiado, saudacao) {
+  const desconta = meta.parada.descontaSaldo;
+  const cab = desconta ? ['CÓDIGO', 'UN', 'NECESS.', 'SALDO', 'MÍNIMO', 'DISPON.', 'COMPRAR', 'MATERIAL'] : ['CÓDIGO', 'UN', 'NECESS.', 'COMPRAR', 'MATERIAL'];
+  const dados = itens.map(it => desconta
+    ? [it.codigo, it.unidade, paradaFmtQ(it.necessidade), paradaFmtQ(it.saldo), it.minimo ? paradaFmtQ(it.minimo) : '-', paradaFmtQ(it.disponivel), paradaFmtQ(it.qtde), it.descricao]
+    : [it.codigo, it.unidade, paradaFmtQ(it.necessidade), paradaFmtQ(it.qtde), it.descricao]);
+  const larg = cab.map((h, i) => Math.max(h.length, ...dados.map(l => String(l[i]).length)));
+  const lin = c => c.map((x, i) => String(x).padEnd(larg[i])).join('  |  ');
+  const tabela = [lin(cab), larg.map(l => '-'.repeat(l)).join('--+--'), ...dados.map(lin)].join('\r\n');
+  const nomeSolicitante = (typeof AuthProfile !== 'undefined' && AuthProfile && AuthProfile.nome) ? AuthProfile.nome : '';
+  return [
+    `${meta.parada.titulo.toUpperCase()} — SOLICITAÇÃO DE COMPRA DE MATERIAIS`, '',
+    'Prezados,', `${saudacao}.`, '',
+    `Encaminho a lista de materiais necessários para a ${meta.parada.titulo}. Solicito, por gentileza, a abertura da solicitação de compra dos itens abaixo.`,
+    ...paradaReferenciaMeta(meta).map(([k, v]) => `${k}: ${v}`), '',
+    ...(desconta ? ['Como a quantidade foi calculada: já descontamos o que existe em estoque, preservando o estoque mínimo de cada item.',
+      'A comprar = Necessidade da parada - (Saldo em estoque - Estoque mínimo)', ''] : []),
+    tabela, '',
+    `Total: ${itens.length} ${itens.length > 1 ? 'itens' : 'item'}.`,
+    ...(copiado ? ['', '(O e-mail formatado foi copiado para a área de transferência — cole aqui com Ctrl+V no lugar deste texto simples.)'] : []),
+  ].join('\r\n') + (nomeSolicitante ? `\r\n\r\nAtenciosamente,\r\n${nomeSolicitante}` : '');
 }
 
 // Monta o HTML (com as cores da identidade FertGrow e fonte fixa) da tabela

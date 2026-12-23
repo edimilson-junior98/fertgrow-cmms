@@ -16,7 +16,7 @@ let _parModo = 'consolidado';       // 'consolidado' | 'detalhado'
 let _parStatus = '';                // '' | 'Sem SC' | 'Parcial' | 'Solicitado' | 'Com SC'
 let _parBusca = '';
 let _parBuscaTimer = null;
-let _parDescontarSaldo = false;     // sugestão de compra desconta o saldo atual do Estoque
+let _parDescontarSaldo = true;      // sugestão de compra desconta o saldo do Estoque acima do mínimo
 let _parSelecionados = new Set();   // códigos marcados para solicitar
 let _parAbertos = new Set();        // códigos com a lista de equipamentos expandida
 let _parOrdem = { consolidado: null, detalhado: null };   // { col, dir: 1 | -1 } por visão
@@ -250,7 +250,9 @@ function parDados() {
   porCodigo.forEach(g => {
     g.saldo = saldo.get(g.codigo) || 0;
     g.minimo = minimos.get(String(g.codigo).trim().toUpperCase()) || 0;
-    const base = _parDescontarSaldo ? Math.max(0, g.pendente - g.saldo) : g.pendente;
+    // Só o que está ACIMA do estoque mínimo pode ser usado na parada (o mínimo é preservado).
+    g.disponivel = Math.max(0, g.saldo - g.minimo);
+    const base = _parDescontarSaldo ? Math.max(0, g.pendente - g.disponivel) : g.pendente;
     g.sugestaoCalc = base > 0 ? parArred(base, g.unidade) : 0;
     const aj = parAjustes()[parChaveAjuste(g.codigo)];
     g.ajustado = aj !== undefined && aj !== null;
@@ -366,7 +368,7 @@ function renderPaneParada() {
         ${Object.keys(PAR_STATUS_BADGE).map(s => `<option ${_parStatus === s ? 'selected' : ''}>${s}</option>`).join('')}
       </select>
       ${_parModo === 'consolidado' ? `<label class="flex" style="gap:6px;align-items:center;font-size:12.5px;cursor:pointer;">
-        <input type="checkbox" id="parDescontar" ${_parDescontarSaldo ? 'checked' : ''}> Descontar saldo do estoque na sugestão
+        <input type="checkbox" id="parDescontar" ${_parDescontarSaldo ? 'checked' : ''}> Descontar saldo do estoque (mantendo o mínimo)
       </label>` : ''}
     </div>
 
@@ -380,7 +382,7 @@ function renderPaneParada() {
           ${parTh('total', 'Necessidade', true, 'Soma da quantidade necessária na parada (todos os setores visíveis)')}
           ${parTh('saldo', 'Saldo Est.', true)}
           ${parTh('minimo', 'Mínimo', true, 'Estoque mínimo do item (aba Estoque Mínimo)')}
-          ${parTh('sugestao', 'A solicitar', true, 'Quantidade ainda sem SC' + (_parDescontarSaldo ? ', descontando o saldo em estoque' : '') + ' (arredondada para cima em unidades inteiras)')}
+          ${parTh('sugestao', 'A solicitar', true, 'Quantidade ainda sem SC' + (_parDescontarSaldo ? ', descontando o saldo em estoque acima do mínimo' : '') + ' (arredondada para cima em unidades inteiras)')}
           ${parTh('valorUnit', 'Valor Unit.', true)}
           ${parTh('valorPendente', 'Valor a solicitar', true)}
           ${parTh('sc', 'SC')}${parTh('status', 'Status')}
@@ -583,10 +585,15 @@ function solicitarCompraParada() {
   const d = parDados();
   const grupos = [..._parSelecionados].map(c => d.porCodigo.get(c)).filter(g => g && g.sugestao > 0);
   if (!grupos.length) { App.toast('Nenhum material com quantidade pendente selecionado.', 'danger'); return; }
-  const linhas = grupos.map(g => ({ id: g.codigo, codigo: g.codigo, descricao: g.descricao, unidade: (g.unidade || 'UND').toUpperCase(), qtde: String(g.sugestao) }));
+  const linhas = grupos.map(g => ({
+    id: g.codigo, codigo: g.codigo, descricao: g.descricao, unidade: (g.unidade || 'UND').toUpperCase(), qtde: String(g.sugestao),
+    // detalhamento mostrado no e-mail exclusivo da parada
+    necessidade: g.pendente, saldo: g.saldo, minimo: g.minimo, disponivel: _parDescontarSaldo ? g.disponivel : 0,
+  }));
   abrirModalSolicitacaoCompra([], {
     linhasPreparadas: linhas,
     tipoInicial: 'Parada de Manutenção',
+    emailParada: { titulo: Store.config.paradaTitulo || 'Parada de Manutenção 2027', descontaSaldo: _parDescontarSaldo },
     aoConcluir: (codigos) => codigos.forEach(c => _parSelecionados.delete(c)),
     aoRegistrar: (sc, codigos) => {
       // Marca como "Solicitado" as linhas pendentes desses códigos no(s) setor(es) visível(is).
