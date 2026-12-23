@@ -318,8 +318,8 @@ function renderPaneParada() {
   const setorCols = _parSetor ? [_parSetor] : d.setores;
   const nSel = _parSelecionados.size;
 
-  const kpiCard = (label, valor, sub, cor) => `
-    <div class="kpi-card"><div class="kpi-label">${label}</div>
+  const kpiCard = (label, valor, sub, cor, filtro) => `
+    <div class="kpi-card" ${filtro !== undefined ? `data-par-kpi="${filtro}" title="Clique para filtrar" style="cursor:pointer;${_parStatus === filtro && filtro ? 'outline:2px solid var(--accent);' : ''}"` : ''}><div class="kpi-label">${label}</div>
       <div class="kpi-value" style="font-size:22px;${cor ? `color:var(--${cor});` : ''}">${valor}</div>
       ${sub ? `<div class="text-muted" style="font-size:11.5px;margin-top:2px;">${sub}</div>` : ''}</div>`;
 
@@ -334,6 +334,7 @@ function renderPaneParada() {
         <button class="btn btn-sm" id="btnParArvore" title="Ver o plano por equipamento da árvore de Ativos e vincular os nomes da planilha">${Icon('wrench', 14)} Plano pela árvore</button>
         <button class="btn btn-sm" id="btnParImportar">${Icon('upload', 14)} Reimportar escopo</button>
         <button class="btn btn-sm" id="btnParExportar" title="Relatório do que está sendo pedido por planta e por equipamento — Excel ou PDF">${Icon('download', 14)} Relatório</button>
+        ${parBotaoPedidos()}
         ${parBotaoDesfazer()}
         <button class="btn btn-sm btn-danger" id="btnParExcluirSel" ${nSel ? '' : 'disabled'} title="Exclui do escopo os códigos marcados na tabela">${Icon('trash', 14)} Excluir selecionados${nSel ? ` (${nSel})` : ''}</button>
         <button class="btn btn-accent" id="btnParSolicitar" ${nSel ? '' : 'disabled'}>${Icon('mail', 15)} Solicitar Compra${nSel ? ` (${nSel})` : ''}</button>
@@ -342,9 +343,9 @@ function renderPaneParada() {
 
     <div class="grid grid-4" style="margin-bottom:16px;">
       ${kpiCard('Códigos únicos', d.kpi.codigos, `${d.kpi.linhas} linhas no escopo${_parSetor ? ` de ${escapeHtml(_parSetor)}` : ''}`)}
-      ${kpiCard('Sem SC / parcial', d.kpi.pendentes, `${App.fmtMoney(d.kpi.valorPendente)} a solicitar`, d.kpi.pendentes ? 'danger' : 'success')}
-      ${kpiCard('Solicitados', d.kpi.solicitados, 'aguardando nº da SC', 'info')}
-      ${kpiCard('Com SC', d.kpi.comSC, `valor total do escopo ${App.fmtMoney(d.kpi.valorTotal)}`, 'success')}
+      ${kpiCard('Sem SC / parcial', d.kpi.pendentes, `${App.fmtMoney(d.kpi.valorPendente)} a solicitar`, d.kpi.pendentes ? 'danger' : 'success', 'Sem SC')}
+      ${kpiCard('Solicitados', d.kpi.solicitados, 'aguardando nº da SC · clique para ver', 'info', 'Solicitado')}
+      ${kpiCard('Com SC', d.kpi.comSC, `valor total do escopo ${App.fmtMoney(d.kpi.valorTotal)}`, 'success', 'Com SC')}
     </div>
 
     <div class="flex" style="gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
@@ -415,7 +416,7 @@ function renderPaneParada() {
               <td style="text-align:right;">${g.valorUnit ? App.fmtMoney(g.valorUnit) : '—'}</td>
               <td style="text-align:right;">${g.valorPendente ? App.fmtMoney(g.valorPendente) : '—'}</td>
               <td class="cell-tag" style="white-space:nowrap;">${[...g.scs].map(escapeHtml).join(', ') || '—'}</td>
-              <td><span class="badge badge-${PAR_STATUS_BADGE[g.status]}">${g.status}</span></td>
+              <td>${parBadgeStatus(g.status, g.codigo)}</td>
             </tr>
             ${aberto ? `<tr><td></td><td colspan="${nCols - 1}" style="background:var(--surface-2);padding:10px 14px;">
               <table style="width:100%;font-size:12.5px;">
@@ -428,7 +429,7 @@ function renderPaneParada() {
                     <td>${escapeHtml(l.atividade || '')}${l.tarefa && l.tarefa !== l.atividade ? `<div class="text-muted" style="font-size:11px;">${escapeHtml(l.tarefa)}</div>` : ''}</td>
                     <td style="text-align:right;">${parFmtQtd(l.qtde)} ${escapeHtml(l.unidade)}</td>
                     <td class="cell-tag">${escapeHtml(l._sc || '—')}</td>
-                    <td><span class="badge badge-${PAR_STATUS_BADGE[l._status]}">${l._status}</span></td>
+                    <td>${parBadgeStatus(l._status, l.codigo)}</td>
                     <td style="white-space:nowrap;">${l.manual ? '<span class="badge badge-accent" title="Adicionado manualmente" style="margin-right:4px;">manual</span>' : ''}<button class="btn btn-sm" data-par-edit="${l.id}" title="Editar">${Icon('edit', 12)}</button> <button class="btn btn-sm btn-danger" data-par-del="${l.id}" title="Excluir linha">${Icon('trash', 12)}</button></td>
                   </tr>`).join('')}</tbody>
               </table></td></tr>` : ''}`;
@@ -457,7 +458,7 @@ function renderPaneParada() {
               <td><strong>${escapeHtml(l.descricao)}</strong></td>
               <td style="text-align:right;">${l.valorUnit ? App.fmtMoney(l.qtde * l.valorUnit) : '—'}</td>
               <td class="cell-tag">${escapeHtml(l._sc || '—')}</td>
-              <td><span class="badge badge-${PAR_STATUS_BADGE[l._status]}">${l._status}</span></td>
+              <td>${parBadgeStatus(l._status, l.codigo)}</td>
               <td style="white-space:nowrap;">${l.manual ? '<span class="badge badge-accent" title="Adicionado manualmente" style="margin-right:4px;">manual</span>' : ''}<button class="btn btn-sm" data-par-edit="${l.id}" title="Editar">${Icon('edit', 12)}</button> <button class="btn btn-sm btn-danger" data-par-del="${l.id}" title="Excluir linha">${Icon('trash', 12)}</button></td>
             </tr>`).join('') || `<tr><td colspan="12"><div class="empty">${Icon('search', 26)}<span>Nenhuma linha corresponde aos filtros.</span></div></td></tr>`}
         </tbody>
@@ -468,6 +469,96 @@ function renderPaneParada() {
       <button class="btn btn-sm" id="btnParLimpar" style="color:var(--danger);" title="Apaga TODAS as linhas do escopo, de todos os setores">${Icon('trash', 12)} Apagar o escopo inteiro…</button>
     </div>
   `;
+}
+
+// ------------------------------------------------- Pedidos já feitos (SCs)
+// SCs registradas a partir da aba Parada = as que têm alguma linha do escopo apontando para elas.
+function parPedidos() {
+  const porSC = new Map();
+  Store.all('paradaEscopo').forEach(l => {
+    if (!l.solicitacaoId) return;
+    if (!porSC.has(l.solicitacaoId)) porSC.set(l.solicitacaoId, new Set());
+    porSC.get(l.solicitacaoId).add(l.codigo);
+  });
+  return [...porSC].map(([id, codigos]) => ({ sc: Store.get('solicitacoesCompra', id), codigos }))
+    .filter(x => x.sc)
+    .sort((a, b) => (b.sc.criadoEm || 0) - (a.sc.criadoEm || 0));
+}
+function parBotaoPedidos() {
+  const n = parPedidos().length;
+  return n ? `<button class="btn btn-sm" id="btnParPedidos" title="Ver, desfazer ou refazer o que já foi solicitado">${Icon('clipboard', 14)} Pedidos feitos (${n})</button>` : '';
+}
+function parBadgeStatus(st, codigo) {
+  const clicavel = st !== 'Sem SC';
+  return `<span class="badge badge-${PAR_STATUS_BADGE[st]}"${clicavel ? ` data-par-pedido="${escapeHtml(codigo)}" style="cursor:pointer;" title="Ver a solicitação / desfazer"` : ''}>${st}${clicavel ? ' ›' : ''}</span>`;
+}
+// Desfaz o pedido de um código (ou de todos os códigos) de uma SC: as linhas voltam a "Sem SC",
+// o item sai do registro da SC e, se a SC ficar vazia, o registro é excluído.
+function parDesfazerPedido(scId, codigos) {
+  const set = new Set(codigos);
+  Store.all('paradaEscopo').forEach(l => { if (l.solicitacaoId === scId && set.has(l.codigo)) delete l.solicitacaoId; });
+  const sc = Store.get('solicitacoesCompra', scId);
+  if (sc) {
+    sc.itens = (sc.itens || []).filter(i => !set.has(i.codigo));
+    if (!sc.itens.length) { Store.remove('solicitacoesCompra', scId); return; }
+  }
+  Store.persist();
+}
+function abrirPedidosParada(codigoFiltro) {
+  const body = document.createElement('div');
+  const footer = document.createElement('div');
+  footer.style.cssText = 'display:flex;gap:8px;justify-content:space-between;width:100%;';
+  App.openModal({ title: codigoFiltro ? `Pedidos do material ${codigoFiltro}` : 'Pedidos feitos pela aba Parada', body, footer, size: 'lg' });
+  let confirmando = '';
+  function desenhar() {
+    const lista = parPedidos().filter(p => !codigoFiltro || p.codigos.has(codigoFiltro));
+    footer.innerHTML = `<span>${codigoFiltro ? '<button class="btn" id="ppedTodos">Ver todos os pedidos</button>' : ''}</span><button class="btn btn-primary" id="ppedFechar">Fechar</button>`;
+    body.innerHTML = `
+      <p class="text-muted" style="font-size:12.5px;margin:0 0 12px;">
+        <strong>Desfazer</strong> volta o material para <strong>Sem SC</strong> (pronto para pedir de novo) e tira o item do registro da SC.
+        Se a SC ficar sem itens, o registro é excluído. O e-mail que já foi enviado <strong>não</strong> é cancelado — avise Compras se precisar.
+      </p>
+      ${lista.map(({ sc, codigos }) => {
+        const itens = (sc.itens || []).filter(i => codigos.has(i.codigo) && (!codigoFiltro || i.codigo === codigoFiltro));
+        const kSC = 'sc:' + sc.id;
+        return `<div class="card" style="margin-bottom:12px;padding:12px 14px;">
+          <div class="flex" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <div><strong>${sc.numeroSC ? 'SC nº ' + escapeHtml(sc.numeroSC) : 'Aguardando nº da SC'}</strong>
+              <span class="text-muted" style="font-size:12px;"> · ${escapeHtml(App.fmtDate ? App.fmtDate(sc.data) : sc.data || '')}${sc.solicitante ? ' · ' + escapeHtml(sc.solicitante) : ''}${sc.descricaoServico ? ' · ' + escapeHtml(sc.descricaoServico) : ''} · ${(sc.itens || []).length} item(ns) na SC</span></div>
+            ${codigoFiltro ? '' : `<button class="btn btn-sm btn-danger" data-pped-sc="${sc.id}">${confirmando === kSC ? 'Confirmar? desfazer a SC inteira' : 'Desfazer a SC inteira'}</button>`}
+          </div>
+          <table style="width:100%;font-size:12.5px;"><thead><tr><th>Código</th><th>Material</th><th style="text-align:right;">Qtde pedida</th><th>UN</th><th></th></tr></thead><tbody>
+            ${itens.map(i => { const k = sc.id + '|' + i.codigo; return `<tr>
+              <td class="cell-tag">${escapeHtml(i.codigo)}</td><td>${escapeHtml(i.descricao || '')}</td>
+              <td style="text-align:right;"><strong>${parFmtQtd(i.qtde)}</strong></td><td>${escapeHtml(i.unidade || '')}</td>
+              <td style="text-align:right;"><button class="btn btn-sm" data-pped-item="${escapeHtml(k)}" style="${confirmando === k ? 'color:var(--danger);border-color:var(--danger);' : ''}">${confirmando === k ? 'Confirmar?' : '↺ Desfazer'}</button></td>
+            </tr>`; }).join('')}
+          </tbody></table>
+        </div>`;
+      }).join('') || `<div class="empty">${Icon('package', 26)}<span>Nenhum pedido feito pela aba Parada${codigoFiltro ? ' para este material' : ''}.</span></div>`}`;
+    renderIcons(body);
+    body.querySelectorAll('[data-pped-item]').forEach(b => b.addEventListener('click', () => {
+      const k = b.dataset.ppedItem;
+      if (confirmando !== k) { confirmando = k; desenhar(); return; }
+      confirmando = '';
+      const [scId, cod] = k.split('|');
+      parDesfazerPedido(scId, [cod]);
+      App.toast(`${cod} voltou para "Sem SC" — já pode pedir de novo.`, 'success');
+      desenhar();
+    }));
+    body.querySelectorAll('[data-pped-sc]').forEach(b => b.addEventListener('click', () => {
+      const k = 'sc:' + b.dataset.ppedSc;
+      if (confirmando !== k) { confirmando = k; desenhar(); return; }
+      confirmando = '';
+      const p = parPedidos().find(x => x.sc.id === b.dataset.ppedSc);
+      if (p) parDesfazerPedido(p.sc.id, [...p.codigos]);
+      App.toast('Solicitação desfeita — os materiais voltaram para "Sem SC".', 'success');
+      desenhar();
+    }));
+    footer.querySelector('#ppedFechar').onclick = App.closeModal;
+    footer.querySelector('#ppedTodos')?.addEventListener('click', () => { codigoFiltro = ''; desenhar(); });
+  }
+  desenhar();
 }
 
 // ----------------------------------------------------------------- Eventos
@@ -488,6 +579,9 @@ function ligarEventosParada() {
   }));
   document.getElementById('btnParExportar')?.addEventListener('click', abrirRelatorioParada);
   document.getElementById('btnParDesfazer')?.addEventListener('click', parRestaurarLixeira);
+  document.getElementById('btnParPedidos')?.addEventListener('click', () => abrirPedidosParada());
+  document.querySelectorAll('[data-par-pedido]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); abrirPedidosParada(b.dataset.parPedido); }));
+  document.querySelectorAll('[data-par-kpi]').forEach(c => c.addEventListener('click', () => { _parStatus = _parStatus === c.dataset.parKpi ? '' : c.dataset.parKpi; rerender(); }));
   document.getElementById('btnParExcluirSel')?.addEventListener('click', () => {
     const d = parDados();
     const codigos = [..._parSelecionados].filter(c => d.porCodigo.has(c));
