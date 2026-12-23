@@ -26,7 +26,7 @@ let _parFiltrosCol = { consolidado: {}, detalhado: {} };  // filtro digitado em 
 function parColunas(modo, setorCols) {
   if (modo === 'consolidado') return [
     { k: 'codigo', t: 'txt', v: g => g.codigo },
-    { k: 'descricao', t: 'txt', v: g => g.descricao, extra: g => [...g.equipamentos].join(' ') },
+    { k: 'descricao', t: 'txt', v: g => g.descricao, extra: g => g.codigo },
     { k: 'unidade', t: 'txt', v: g => g.unidade },
     ...setorCols.map(s => ({ k: 'setor:' + s, t: 'num', v: g => g.porSetor[s] || 0 })),
     { k: 'total', t: 'num', v: g => g.total },
@@ -45,7 +45,7 @@ function parColunas(modo, setorCols) {
     { k: 'qtde', t: 'num', v: l => l.qtde },
     { k: 'unidade', t: 'txt', v: l => l.unidade },
     { k: 'codigo', t: 'txt', v: l => l.codigo },
-    { k: 'descricao', t: 'txt', v: l => l.descricao },
+    { k: 'descricao', t: 'txt', v: l => l.descricao, extra: l => l.codigo },
     { k: 'valor', t: 'num', v: l => l.qtde * (l.valorUnit || 0) },
     { k: 'sc', t: 'txt', v: l => l._sc },
     { k: 'status', t: 'txt', v: l => l._status },
@@ -88,16 +88,20 @@ function parAplicarColunas(itens, modo, setorCols) {
 // Cabeçalho ordenável + linha de filtros, para a visão atual.
 function parTh(k, label, alinhaDir, titulo) {
   const o = _parOrdem[_parModo];
-  const ativo = o && o.col === k;
-  const icone = ativo ? (o.dir === 1 ? '↑' : '↓') : '▾';
+  const filtrado = !!String((_parFiltrosCol[_parModo] || {})[k] || '').trim();
+  const ativo = (o && o.col === k) || filtrado;
+  const icone = o && o.col === k ? (o.dir === 1 ? '↑' : '↓') : filtrado ? Icon('filter', 10) : '▾';
   return `<th style="white-space:nowrap;${alinhaDir ? 'text-align:right;' : ''}${ativo ? 'color:var(--accent);' : ''}"${titulo ? ` title="${escapeHtml(titulo)}"` : ''}>${label}<button type="button" class="par-sort-btn" data-par-sort="${escapeHtml(k)}" title="Classificar"
     style="margin-left:6px;padding:0 5px;min-width:20px;height:18px;line-height:16px;font-size:11px;border-radius:4px;cursor:pointer;vertical-align:middle;
     background:${ativo ? 'var(--accent)' : 'var(--surface-2)'};color:${ativo ? 'var(--bg, #0b0f14)' : 'var(--text-muted)'};border:1px solid ${ativo ? 'var(--accent)' : 'var(--border)'};">${icone}</button></th>`;
 }
 // Menu "Classificar" igual ao Excel, aberto pela setinha do título da coluna.
+const PAR_COLS_TEXTO_MENU = { descricao: 'Filtrar por descrição ou código…' };
+let _parMenuTimer = null;
 function parMenuClassificar(btn, aoMudar) {
   document.getElementById('parSortMenu')?.remove();
   const k = btn.dataset.parSort;
+  const filtroAtual = String((_parFiltrosCol[_parModo] || {})[k] || '');
   const col = parColunas(_parModo, []).find(c => c.k === k) || { t: k.startsWith('setor:') ? 'num' : 'txt' };
   const num = col.t === 'num';
   const o = _parOrdem[_parModo];
@@ -107,17 +111,39 @@ function parMenuClassificar(btn, aoMudar) {
   menu.style.cssText = `position:fixed;z-index:9999;top:${r.bottom + 4}px;left:${Math.min(r.left, window.innerWidth - 250)}px;min-width:230px;background:var(--surface, #161b22);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);padding:4px;font-size:13px;`;
   const item = (dir, texto, marcado) => `<div data-dir="${dir}" style="padding:8px 12px;border-radius:6px;cursor:pointer;display:flex;gap:8px;align-items:center;${marcado ? 'color:var(--accent);font-weight:600;' : ''}"
     onmouseover="this.style.background='var(--surface-2)'" onmouseout="this.style.background=''">${texto}</div>`;
-  menu.innerHTML =
+  const campo = PAR_COLS_TEXTO_MENU[k] ? `<div style="padding:6px 6px 4px;"><input id="parMenuFiltro" value="${escapeHtml(filtroAtual)}" placeholder="${PAR_COLS_TEXTO_MENU[k]}" autocomplete="off"
+      style="width:100%;box-sizing:border-box;background:var(--surface-2);border:1px solid ${filtroAtual.trim() ? 'var(--accent)' : 'var(--border)'};border-radius:6px;padding:7px 9px;color:var(--text);font-size:13px;"></div>
+      ${filtroAtual.trim() ? item('limpar', '✕ Limpar filtro', false) : ''}<div style="height:1px;background:var(--border);margin:4px 0;"></div>` : '';
+  menu.innerHTML = campo +
     item(1, num ? '↑ Classificar do Menor para o Maior' : '↑ Classificar de A a Z', o && o.col === k && o.dir === 1) +
     item(-1, num ? '↓ Classificar do Maior para o Menor' : '↓ Classificar de Z a A', o && o.col === k && o.dir === -1) +
     (o ? `<div style="height:1px;background:var(--border);margin:4px 0;"></div>` + item(0, '✕ Limpar classificação', false) : '');
   document.body.appendChild(menu);
   menu.addEventListener('click', e => {
     const el = e.target.closest('[data-dir]'); if (!el) return;
+    if (el.dataset.dir === 'limpar') {
+      _parFiltrosCol[_parModo] = { ..._parFiltrosCol[_parModo], [k]: '' };
+      menu.remove(); aoMudar(); return;
+    }
     const dir = Number(el.dataset.dir);
     _parOrdem[_parModo] = dir ? { col: k, dir } : null;
     menu.remove(); aoMudar();
   });
+  const inp = menu.querySelector('#parMenuFiltro');
+  if (inp) {
+    inp.focus(); inp.selectionStart = inp.selectionEnd = inp.value.length;
+    const aplicar = (fechar) => {
+      clearTimeout(_parMenuTimer);
+      _parFiltrosCol[_parModo] = { ..._parFiltrosCol[_parModo], [k]: inp.value };
+      if (fechar) menu.remove();
+      aoMudar();
+      // a tabela foi redesenhada: reabre o menu na seta nova, mantendo o que foi digitado
+      const novo = !fechar && document.querySelector(`[data-par-sort="${CSS.escape(k)}"]`);
+      if (novo) parMenuClassificar(novo, aoMudar);
+    };
+    inp.addEventListener('input', () => { clearTimeout(_parMenuTimer); _parMenuTimer = setTimeout(() => aplicar(false), 450); });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { aplicar(true); } if (e.key === 'Escape') menu.remove(); });
+  }
   setTimeout(() => {
     const fechar = e => { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', fechar); } };
     document.addEventListener('mousedown', fechar);
