@@ -1237,9 +1237,8 @@ function construirCorpoHtmlParada(itens, meta, saudacao) {
   const ref = paradaReferenciaMeta(meta).map(([k, v]) => `<strong>${k}:</strong> ${escapeHtml(v)}`).join(' &nbsp;&nbsp; ');
   const nomeSolicitante = (typeof AuthProfile !== 'undefined' && AuthProfile && AuthProfile.nome) ? AuthProfile.nome : '';
   return `<div style="font-family:${FONTE_EMAIL};font-size:14px;color:#222222;line-height:1.5;">
-    <div style="background:#005428;color:#ffffff;padding:10px 14px;border-radius:6px 6px 0 0;font-size:16px;font-weight:bold;">${tit} — Solicitação de Compra de Materiais</div>
-    <div style="border:1px solid #DFE3EA;border-top:0;padding:4px 14px 2px;margin-bottom:14px;border-radius:0 0 6px 6px;">
-      <p style="margin:8px 0 4px;">Prezados,<br>${saudacao}.</p>
+    <div style="margin-bottom:14px;">
+      <p style="margin:0 0 4px;">Prezados,<br>${saudacao}.</p>
       <p style="margin:0 0 8px;">Encaminho a lista de materiais necessários para a <strong>${tit}</strong>. Solicito, por gentileza, a abertura da solicitação de compra dos itens abaixo.</p>
       ${ref ? `<p style="margin:0 0 8px;">${ref}</p>` : ''}
     </div>
@@ -1268,7 +1267,6 @@ function montarCorpoEmailParada(itens, meta, copiado, saudacao) {
   const tabela = [lin(cab), larg.map(l => '-'.repeat(l)).join('--+--'), ...dados.map(lin)].join('\r\n');
   const nomeSolicitante = (typeof AuthProfile !== 'undefined' && AuthProfile && AuthProfile.nome) ? AuthProfile.nome : '';
   return [
-    `${meta.parada.titulo.toUpperCase()} — SOLICITAÇÃO DE COMPRA DE MATERIAIS`, '',
     'Prezados,', `${saudacao}.`, '',
     `Encaminho a lista de materiais necessários para a ${meta.parada.titulo}. Solicito, por gentileza, a abertura da solicitação de compra dos itens abaixo.`,
     ...paradaReferenciaMeta(meta).map(([k, v]) => `${k}: ${v}`), '',
