@@ -294,6 +294,8 @@ const Importacao = (() => {
     const linhas = rows.map(r => normalizarLinha(r)).filter(m => campo(m, 'produto'));
     let novos = 0, atualizados = 0;
     const chavesNaPlanilha = new Set();
+    // Índice Produto|Armazém — com milhares de linhas, procurar com .find() a cada linha ficava lento.
+    const indice = new Map(Store.all('estoque').map(e => [e.codigo + '|' + e.armazem, e]));
     linhas.forEach(m => {
       const codigo = String(campo(m, 'produto')).trim();
       const armazem = String(campo(m, 'armazem')).trim();
@@ -309,9 +311,9 @@ const Importacao = (() => {
         custoUnitarioFifo1: numeroBR(campo(m, 'cunitfifo1')),
         statusSaldo: campo(m, 'statussld') || '',
       };
-      const existente = Store.all('estoque').find(e => e.codigo === codigo && e.armazem === armazem);
+      const existente = indice.get(codigo + '|' + armazem);
       if (existente) { Object.assign(existente, dados); atualizados++; }
-      else { Store.addSilent('estoque', Object.assign({ unidade: 'un' }, dados)); novos++; }
+      else { indice.set(codigo + '|' + armazem, Store.addSilent('estoque', Object.assign({ unidade: 'un' }, dados))); novos++; }
     });
     let removidos = 0;
     if (substituir) {
@@ -321,7 +323,8 @@ const Importacao = (() => {
       removidos = idsRemover.length;
       if (removidos) Store.removerEmLote('estoque', idsRemover);
     }
-    Store.persist();
+    // Data da última atualização de saldo (mostrada na aba Estoque Mínimo). O setter já persiste.
+    Store.config = { ...Store.config, estoqueSaldoEm: new Date().toLocaleString('pt-BR') };
     return { novos, atualizados, removidos };
   }
 
@@ -727,5 +730,5 @@ const Importacao = (() => {
     return `<table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   }
 
-  return { abrirModalImportAtivos, abrirModalImportEstoque, abrirModalImportServicos, abrirModalImportPrestadores, desfazerImportacaoBens, exportarOrdensExcel, exportarPlanoExcel, exportarRelatorio, exportarPdf, lerArquivoPlanilha, normalizarLinha, campo };
+  return { importarEstoque, abrirModalImportAtivos, abrirModalImportEstoque, abrirModalImportServicos, abrirModalImportPrestadores, desfazerImportacaoBens, exportarOrdensExcel, exportarPlanoExcel, exportarRelatorio, exportarPdf, lerArquivoPlanilha, normalizarLinha, campo };
 })();

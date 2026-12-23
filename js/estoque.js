@@ -99,6 +99,7 @@ Views.estoque = {
         <div class="tab ${_estAba === 'solicitacoes' ? 'active' : ''}" data-estaba="solicitacoes">Solicitações de Compra${solicitacoesCompra.length ? ` (${solicitacoesCompra.length})` : ''}</div>
         <div class="tab ${_estAba === 'almoxarifado' ? 'active' : ''}" data-estaba="almoxarifado">Solicitações de Almoxarifado${solicitacoesAlmoxarifado.length ? ` (${solicitacoesAlmoxarifado.length})` : ''}</div>
         <div class="tab ${_estAba === 'projetos' ? 'active' : ''}" data-estaba="projetos">Projetos${projetos.length ? ` (${projetos.length})` : ''}</div>
+        <div class="tab ${_estAba === 'minimo' ? 'active' : ''}" data-estaba="minimo">Estoque Mínimo${(() => { const n = typeof minDados === 'function' && Store.all('estoqueMinimo').length ? minDados().kpi.s1 : 0; return n ? ` <span class="badge badge-danger" style="margin-left:4px;">${n}</span>` : ''; })()}</div>
         <div class="tab ${_estAba === 'parada' ? 'active' : ''}" data-estaba="parada">Parada de Manutenção${Store.all('paradaEscopo').length ? ` (${new Set(Store.all('paradaEscopo').map(l => l.codigo)).size})` : ''}</div>
       </div>
 
@@ -162,6 +163,10 @@ Views.estoque = {
 
       <div id="pane-est-projetos" class="${_estAba === 'projetos' ? '' : 'hidden'}">
         ${_estAba === 'projetos' ? renderPaneProjetos(projetos, solicitacoes, custoPorCodigo) : ''}
+      </div>
+
+      <div id="pane-est-minimo" class="${_estAba === 'minimo' ? '' : 'hidden'}">
+        ${_estAba === 'minimo' ? renderPaneMinimo() : ''}
       </div>
 
       <div id="pane-est-parada" class="${_estAba === 'parada' ? '' : 'hidden'}">
@@ -250,6 +255,7 @@ Views.estoque = {
     }));
 
     if (_estAba === 'parada') ligarEventosParada();
+    if (_estAba === 'minimo') ligarEventosMinimo();
 
     document.getElementById('btnNovoProjeto')?.addEventListener('click', () => abrirFormProjeto());
     document.querySelectorAll('[data-edit-projeto]').forEach(b => b.addEventListener('click', () => abrirFormProjeto(b.dataset.editProjeto)));
