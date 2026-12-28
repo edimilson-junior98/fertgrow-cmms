@@ -247,7 +247,18 @@ function parDados() {
     if (l.equipamento) g.equipamentos.add(l.equipamento);
     g.linhas.push(l);
   });
+  // Descrição de cada código = a mais usada entre TODAS as linhas dele (a planilha às vezes traz
+  // o mesmo código com descrições diferentes em setores diferentes).
+  const descPorCodigo = new Map();
+  todas.forEach(l => {
+    if (!l.descricao) return;
+    const m = descPorCodigo.get(l.codigo) || new Map();
+    m.set(l.descricao, (m.get(l.descricao) || 0) + 1);
+    descPorCodigo.set(l.codigo, m);
+  });
   porCodigo.forEach(g => {
+    const cont = descPorCodigo.get(g.codigo);
+    if (cont) g.descricao = [...cont].sort((a, b) => b[1] - a[1])[0][0];
     g.saldo = saldo.get(g.codigo) || 0;
     g.minimo = minimos.get(String(g.codigo).trim().toUpperCase()) || 0;
     // Só o que está ACIMA do estoque mínimo pode ser usado na parada (o mínimo é preservado).
@@ -846,7 +857,21 @@ function abrirFormMaterialParada(id) {
       return;
     }
     abrirFormMaterialParada._ultimo = { setor: dados.setor, equipamento: dados.equipamento, item: dados.item, atividade: dados.atividade, ativoId: dados.ativoId };
-    if (atual) { Store.update('paradaEscopo', atual.id, dados); App.toast('Material atualizado.', 'success'); App.closeModal(); return; }
+    if (atual) {
+      // Descrição/UN/valor pertencem ao código: a alteração vale para todas as linhas dele.
+      const mudouDesc = dados.descricao && dados.descricao !== atual.descricao;
+      Store.all('paradaEscopo').forEach(l => {
+        if (l.id !== atual.id && l.codigo === dados.codigo) {
+          if (mudouDesc) l.descricao = dados.descricao;
+          if (dados.unidade && dados.unidade !== atual.unidade) l.unidade = dados.unidade;
+          if (dados.valorUnit && dados.valorUnit !== atual.valorUnit) l.valorUnit = dados.valorUnit;
+        }
+      });
+      Store.update('paradaEscopo', atual.id, dados);
+      const n = Store.all('paradaEscopo').filter(l => l.codigo === dados.codigo).length;
+      App.toast(n > 1 && mudouDesc ? `Material atualizado — descrição aplicada às ${n} linhas do ${dados.codigo}.` : 'Material atualizado.', 'success');
+      App.closeModal(); return;
+    }
     Store.add('paradaEscopo', { ...dados, qtdeDesejada: dados.qtde, manual: true });
     App.toast(`${dados.codigo} adicionado em ${dados.setor}.`, 'success');
     App.closeModal();
