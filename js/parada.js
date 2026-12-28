@@ -193,7 +193,7 @@ function parSalvarAjuste(codigos, valor) {
   Store.config = { ...Store.config, paradaAjustes: aj };
 }
 
-const PAR_STATUS_BADGE = { 'Sem SC': 'danger', 'Parcial': 'warning', 'Solicitado': 'info', 'Com SC': 'success' };
+const PAR_STATUS_BADGE = { 'Sem SC': 'danger', 'Parcial': 'warning', 'Estoque': 'accent', 'Solicitado': 'info', 'Com SC': 'success' };
 const PAR_LIMITE_DETALHADO = 400;
 
 // ---------------------------------------------------------------- Cálculos
@@ -271,8 +271,11 @@ function parDados() {
     g.valorTotal = g.total * (g.valorUnit || 0);
     g.valorPendente = g.sugestao * (g.valorUnit || 0);
     g.status = g.pendente === 0 ? (g.solicitado > 0 ? 'Solicitado' : 'Com SC')
+      : g.sugestao <= 0 ? 'Estoque'   // o que falta é coberto pelo saldo do estoque (acima do mínimo) — nada a comprar
       : (g.pendente < g.total - 1e-9 ? 'Parcial' : 'Sem SC');
   });
+  // Linhas sem SC de um código atendido pelo estoque também aparecem como "Estoque".
+  linhas.forEach(l => { if (l._status === 'Sem SC' && porCodigo.get(l.codigo)?.status === 'Estoque') l._status = 'Estoque'; });
 
   let grupos = [...porCodigo.values()];
   let linhasFiltradas = linhas;
@@ -296,8 +299,9 @@ function parDados() {
     linhas: linhas.length,
     valorTotal: todosGrupos.reduce((s, g) => s + g.valorTotal, 0),
     valorPendente: todosGrupos.reduce((s, g) => s + g.valorPendente, 0),
-    pendentes: todosGrupos.filter(g => g.pendente > 0).length,
+    pendentes: todosGrupos.filter(g => g.status === 'Sem SC' || g.status === 'Parcial').length,
     solicitados: todosGrupos.filter(g => g.status === 'Solicitado').length,
+    estoque: todosGrupos.filter(g => g.status === 'Estoque').length,
     comSC: todosGrupos.filter(g => g.status === 'Com SC').length,
   };
   return { todas, setores, grupos, linhasFiltradas, porCodigo, kpi };
@@ -355,7 +359,7 @@ function renderPaneParada() {
     <div class="grid grid-4" style="margin-bottom:16px;">
       ${kpiCard('Códigos únicos', d.kpi.codigos, `${d.kpi.linhas} linhas no escopo${_parSetor ? ` de ${escapeHtml(_parSetor)}` : ''}`)}
       ${kpiCard('Sem SC / parcial', d.kpi.pendentes, `${App.fmtMoney(d.kpi.valorPendente)} a solicitar`, d.kpi.pendentes ? 'danger' : 'success', 'Sem SC')}
-      ${kpiCard('Solicitados', d.kpi.solicitados, 'aguardando nº da SC · clique para ver', 'info', 'Solicitado')}
+      ${kpiCard('Solicitados / Estoque', `${d.kpi.solicitados}<span style="font-size:14px;color:var(--text-muted);font-weight:normal;"> + ${d.kpi.estoque} estoque</span>`, `${d.kpi.solicitados} aguardando nº da SC · ${d.kpi.estoque} atendido(s) pelo estoque`, 'info', 'Solicitado')}
       ${kpiCard('Com SC', d.kpi.comSC, `valor total do escopo ${App.fmtMoney(d.kpi.valorTotal)}`, 'success', 'Com SC')}
     </div>
 
@@ -1055,10 +1059,10 @@ function parDadosRelatorio(o) {
     })
     .sort((a, b) => a.setor.localeCompare(b.setor) || String(a.equipamento || '').localeCompare(String(b.equipamento || '')) || String(a.item || '').localeCompare(String(b.item || ''), 'pt-BR', { numeric: true }) || a.codigo.localeCompare(b.codigo));
 
-  const novoResumo = () => ({ linhas: 0, codigos: new Set(), equips: new Set(), valor: 0, semSC: 0, solicitado: 0, comSC: 0, scs: new Set() });
+  const novoResumo = () => ({ linhas: 0, codigos: new Set(), equips: new Set(), valor: 0, semSC: 0, solicitado: 0, comSC: 0, estoque: 0, scs: new Set() });
   const somar = (r, l) => {
     r.linhas++; r.codigos.add(l.codigo); r.equips.add(l.equipamento || '—'); r.valor += l._valor;
-    if (l._status === 'Sem SC') r.semSC += l._valor; else if (l._status === 'Solicitado') r.solicitado += l._valor; else r.comSC += l._valor;
+    if (l._status === 'Sem SC') r.semSC += l._valor; else if (l._status === 'Solicitado') r.solicitado += l._valor; else if (l._status === 'Estoque') r.estoque += l._valor; else r.comSC += l._valor;
     if (l._sc) r.scs.add(l._sc);
   };
   const porSetor = new Map(), porEquip = new Map(), total = novoResumo();
@@ -1084,19 +1088,19 @@ function exportarParadaExcel(o) {
   const r = parDadosRelatorio(o);
   if (!r.linhas.length) { App.toast('Nenhum material com esses filtros.', 'danger'); return false; }
   const din = v => Math.round(v * 100) / 100;
-  const pct = x => x.valor ? Math.round((x.solicitado + x.comSC) / x.valor * 1000) / 10 : 0;
+  const pct = x => x.valor ? Math.round((x.solicitado + x.comSC + x.estoque) / x.valor * 1000) / 10 : 0;
   const resumo = [...r.porSetor].map(([setor, x]) => ({
     'Planta / Setor': setor, 'Equipamentos': x.equips.size, 'Linhas': x.linhas, 'Códigos': x.codigos.size,
-    'Valor total': din(x.valor), 'Falta pedir (Sem SC)': din(x.semSC), 'Solicitado': din(x.solicitado), 'Com SC': din(x.comSC),
-    '% pedido (valor)': pct(x), 'SCs': [...x.scs].join(', '),
+    'Valor total': din(x.valor), 'Falta pedir (Sem SC)': din(x.semSC), 'Solicitado': din(x.solicitado), 'Com SC': din(x.comSC), 'Atendido pelo estoque': din(x.estoque),
+    '% resolvido (valor)': pct(x), 'SCs': [...x.scs].join(', '),
   }));
   resumo.push({ 'Planta / Setor': 'TOTAL', 'Equipamentos': r.porEquip.size, 'Linhas': r.total.linhas, 'Códigos': r.total.codigos.size,
-    'Valor total': din(r.total.valor), 'Falta pedir (Sem SC)': din(r.total.semSC), 'Solicitado': din(r.total.solicitado), 'Com SC': din(r.total.comSC),
-    '% pedido (valor)': pct(r.total), 'SCs': '' });
+    'Valor total': din(r.total.valor), 'Falta pedir (Sem SC)': din(r.total.semSC), 'Solicitado': din(r.total.solicitado), 'Com SC': din(r.total.comSC), 'Atendido pelo estoque': din(r.total.estoque),
+    '% resolvido (valor)': pct(r.total), 'SCs': '' });
   const porEquip = [...r.porEquip.values()].map(e => ({
     'Planta / Setor': e.setor, 'Equipamento': e.equipamento, 'TAG (árvore)': e.tag, 'Materiais (linhas)': e.linhas, 'Códigos': e.codigos.size,
-    'Valor total': din(e.valor), 'Falta pedir (Sem SC)': din(e.semSC), 'Solicitado': din(e.solicitado), 'Com SC': din(e.comSC),
-    '% pedido (valor)': pct(e), 'SCs': [...e.scs].join(', '),
+    'Valor total': din(e.valor), 'Falta pedir (Sem SC)': din(e.semSC), 'Solicitado': din(e.solicitado), 'Com SC': din(e.comSC), 'Atendido pelo estoque': din(e.estoque),
+    '% resolvido (valor)': pct(e), 'SCs': [...e.scs].join(', '),
   }));
   const detalhado = r.linhas.map(l => ({
     'Planta / Setor': l.setor, 'Equipamento': l.equipamento, 'TAG (árvore)': l._tag, 'Item': l.item, 'Atividade': l.atividade, 'Tarefa': l.tarefa,
@@ -1145,19 +1149,19 @@ function imprimirRelatorioParada(o) {
   if (!r.linhas.length) { App.toast('Nenhum material com esses filtros.', 'danger'); return false; }
   const cfg = Store.config.paradaImport || {};
   const esc = escapeHtml, $ = v => App.fmtMoney(v || 0);
-  const pct = x => x.valor ? Math.round((x.solicitado + x.comSC) / x.valor * 100) + '%' : '—';
-  const cor = { 'Sem SC': '#b42318', 'Parcial': '#b54708', 'Solicitado': '#175cd3', 'Com SC': '#067647' };
+  const pct = x => x.valor ? Math.round((x.solicitado + x.comSC + x.estoque) / x.valor * 100) + '%' : '—';
+  const cor = { 'Sem SC': '#b42318', 'Parcial': '#b54708', 'Estoque': '#6a9a1f', 'Solicitado': '#175cd3', 'Com SC': '#067647' };
   const resumoLinha = (nome, x, extra) => `<tr${extra || ''}><td>${nome}</td><td class="n">${x.equips.size}</td><td class="n">${x.linhas}</td><td class="n">${x.codigos.size}</td>
-    <td class="n">${$(x.valor)}</td><td class="n" style="color:${cor['Sem SC']}">${$(x.semSC)}</td><td class="n" style="color:${cor.Solicitado}">${$(x.solicitado)}</td><td class="n" style="color:${cor['Com SC']}">${$(x.comSC)}</td><td class="n">${pct(x)}</td></tr>`;
-  const cabResumo = `<tr><th>Planta / Setor</th><th class="n">Equip.</th><th class="n">Linhas</th><th class="n">Códigos</th><th class="n">Valor total</th><th class="n">Falta pedir</th><th class="n">Solicitado</th><th class="n">Com SC</th><th class="n">% pedido</th></tr>`;
+    <td class="n">${$(x.valor)}</td><td class="n" style="color:${cor['Sem SC']}">${$(x.semSC)}</td><td class="n" style="color:${cor.Solicitado}">${$(x.solicitado)}</td><td class="n" style="color:${cor['Com SC']}">${$(x.comSC)}</td><td class="n" style="color:${cor.Estoque}">${$(x.estoque)}</td><td class="n">${pct(x)}</td></tr>`;
+  const cabResumo = `<tr><th>Planta / Setor</th><th class="n">Equip.</th><th class="n">Linhas</th><th class="n">Códigos</th><th class="n">Valor total</th><th class="n">Falta pedir</th><th class="n">Solicitado</th><th class="n">Com SC</th><th class="n">Estoque</th><th class="n">% resolvido</th></tr>`;
 
   let secoes = '';
   r.porSetor.forEach((xs, setor) => {
     const equips = [...r.porEquip.values()].filter(e => e.setor === setor);
     secoes += `<section class="planta"><h2>${esc(setor)} <small>${equips.length} equipamento(s) · ${xs.linhas} linha(s) · ${$(xs.valor)} · falta pedir ${$(xs.semSC)}</small></h2>`;
     if (o.soResumo) {
-      secoes += `<table><tr><th>Equipamento</th><th>TAG</th><th class="n">Linhas</th><th class="n">Valor</th><th class="n">Falta pedir</th><th class="n">Já pedido</th><th>SCs</th></tr>
-        ${equips.map(e => `<tr><td>${esc(e.equipamento)}</td><td>${esc(e.tag)}</td><td class="n">${e.linhas}</td><td class="n">${$(e.valor)}</td><td class="n" style="color:${cor['Sem SC']}">${$(e.semSC)}</td><td class="n">${$(e.solicitado + e.comSC)}</td><td>${esc([...e.scs].join(', '))}</td></tr>`).join('')}</table>`;
+      secoes += `<table><tr><th>Equipamento</th><th>TAG</th><th class="n">Linhas</th><th class="n">Valor</th><th class="n">Falta pedir</th><th class="n">Pedido / estoque</th><th>SCs</th></tr>
+        ${equips.map(e => `<tr><td>${esc(e.equipamento)}</td><td>${esc(e.tag)}</td><td class="n">${e.linhas}</td><td class="n">${$(e.valor)}</td><td class="n" style="color:${cor['Sem SC']}">${$(e.semSC)}</td><td class="n">${$(e.solicitado + e.comSC + e.estoque)}</td><td>${esc([...e.scs].join(', '))}</td></tr>`).join('')}</table>`;
     } else {
       equips.forEach(e => {
         secoes += `<div class="equip"><h3>${esc(e.equipamento)}${e.tag ? ` <span class="tag">${esc(e.tag)}</span>` : ''} <small>${e.linhas} material(is) · ${$(e.valor)}${e.semSC ? ` · falta pedir ${$(e.semSC)}` : ''}</small></h3>
